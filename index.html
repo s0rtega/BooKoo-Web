@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1d1a17">
+<title>Pour-Over Coach · Scale</title>
+<style>
+  :root {
+    --bg: #faf7f2; --panel: #fff; --ink: #1d1a17; --muted: #75695d; --line: #e6ded3;
+    --weight: #2a62b8; --flow: #2f8f46; --plan: #d0453a; --ok: #2f8f46; --warn: #c98a12; --bad: #d0453a;
+    --accent: #6b4426;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161412; --panel: #211e1b; --ink: #f2ede6; --muted: #a59a8d; --line: #37322c;
+            --weight: #6ea0f0; --flow: #5cc274; --plan: #f0776c; --accent: #d9a36f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 17px; margin: 0 auto 0 0; }
+  main { max-width: 980px; margin: 0 auto; padding: 12px 16px 40px; display: grid; gap: 12px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+           border-radius: 9px; padding: 9px 14px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.stop { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 600; }
+  button:disabled { opacity: .45; cursor: default; }
+  .status { color: var(--muted); font-size: 13px; }
+  .readout { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }
+  .readout .v { font-size: clamp(30px, 8vw, 52px); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .readout .l { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+  #weight { color: var(--weight); } #flow { color: var(--flow); }
+  .pace { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; font-variant-numeric: tabular-nums; }
+  .pace .big { font-size: 22px; font-weight: 700; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+  canvas { width: 100%; height: 320px; display: block; }
+  label { display: grid; gap: 3px; font-size: 13px; color: var(--muted); }
+  input[type=text], input[type=number] { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+                    background: var(--bg); color: var(--ink); width: 100%; }
+  .recipe { display: grid; grid-template-columns: 1fr 110px; gap: 10px; }
+  .recipe .wide { grid-column: 1 / -1; }
+  .check { display: flex; gap: 6px; align-items: center; color: var(--ink); font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+  td, th { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  .note { color: var(--muted); font-size: 13px; }
+  .hidden { display: none !important; }
+  .legend span { margin-right: 14px; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>☕ Pour-Over Coach · Scale</h1>
+  <span class="status" id="status">Not connected</span>
+  <button id="connect" class="primary">Connect scale</button>
+  <button id="demo" title="Simulated scale for trying the app without hardware">Demo</button>
+  <button id="disconnect" class="hidden">Disconnect</button>
+</header>
+
+<main>
+  <div class="panel hidden" id="unsupported">
+    <strong>This browser can't use Bluetooth.</strong>
+    Use Chrome or Edge on Android, Windows, macOS or ChromeOS, opened over <code>https://</code> or from
+    <code>localhost</code>. On iPhone, Safari has no Web Bluetooth; a browser such as Bluefy does.
+    The Demo button works everywhere.
+  </div>
+
+  <section class="panel readout" aria-live="off">
+    <div><div class="v" id="weight">–</div><div class="l">grams</div></div>
+    <div><div class="v" id="flow">–</div><div class="l">g/s</div></div>
+    <div><div class="v" id="time">0:00.0</div><div class="l">brew time</div></div>
+  </section>
+
+  <section class="panel pace" id="pace">
+    <span class="note">Set a recipe plan and start a brew to see your pace.</span>
+  </section>
+
+  <section class="panel controls">
+    <button id="start" class="primary" disabled>Start brew</button>
+    <button id="stop" class="stop hidden">Stop brew</button>
+    <button id="tare" disabled>Tare</button>
+    <button id="reset" disabled>Reset timer</button>
+    <label class="check"><input type="checkbox" id="smoothing" disabled> Flow smoothing</label>
+    <label class="check"><input type="checkbox" id="autostart" checked> Start when water hits the scale</label>
+  </section>
+
+  <section class="panel">
+    <canvas id="chart"></canvas>
+    <div class="legend note">
+      <span style="color:var(--weight)">━ weight</span><span style="color:var(--flow)">━ flow</span>
+      <span style="color:var(--plan)">┄ plan</span>
+    </div>
+  </section>
+
+  <section class="panel recipe">
+    <label class="wide">Coffee / note <input type="text" id="name" placeholder="e.g. Ethiopia Guji, V60, 7.3"></label>
+    <label class="wide">Plan (time = cumulative grams)
+      <input type="text" id="plan" value="0:45=45,1:15=120,1:45=180,2:15=230,3:30=300"></label>
+    <label>Dose (g) <input type="number" id="dose" value="20" step="0.1" min="0"></label>
+    <label>Total water <input type="text" id="ratio" readonly></label>
+  </section>
+
+  <section class="panel hidden" id="result">
+    <h3 style="margin:0 0 8px">Last brew</h3>
+    <div id="summary"></div>
+    <div class="controls" style="margin-top:10px">
+      <button id="dlJson" class="primary">Download for the coach (.json)</button>
+      <button id="dlCsv">Download .csv</button>
+    </div>
+    <p class="note">Upload the .json to Claude Code with your brew video, or run
+      <code>python3 tools/brew_curve.py FILE --out work/ID</code>.</p>
+  </section>
+
+  <section class="panel">
+    <h3 style="margin:0 0 8px">History <span class="note">(stored in this browser)</span></h3>
+    <table><thead><tr><th>Date</th><th>Coffee</th><th>Water</th><th>Time</th><th></th></tr></thead>
+      <tbody id="history"></tbody></table>
+  </section>
+
+  <p class="note">Uses BooKoo's open BLE protocol (Themis Ultra and Mini). Firmware updates and calibration
+    stay in the BooKoo app.</p>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -7,7 +7,7 @@ import { coachBrew, historyEntry, readBeanLabel, DEFAULT_PLAN } from "./coach.js
 import { COFFEE_FIELDS, daysOffRoast, restNote, coffeeTitle, coffeeStats, coffeeForCoach, mergeLabel } from "./coffees.js";
 import { TASTING_STEPS, FLAVOUR_GROUPS, TRAINING } from "./tasting.js";
 import { BrewCamera, cameraSupported } from "./video.js";
-import { pourSteps, cuesFromPlan, scaleRecipe, steadyWeight, doseAdvice } from "./guide.js";
+import { pourSteps, cuesFromPlan, scaleRecipe, steadyWeight, doseAdvice, PourGuide, paceTone } from "./guide.js";
 import { TIERS, compactHistory, brewTotal, buildBackup, planRestore, backupDue } from "./storage.js";
 import { GRINDERS, grinderSetting, kultraDial } from "./grinders.js";
 import { DRIPPERS, dripperName, normalizeRecipe, recipeWater, recipeLink, recipesFromHash, recipeFromCoaching, byDripper } from "./recipes.js";
@@ -32,7 +32,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-03 · dose and scaling";
+const APP_VERSION = "2026-12-03 · guided pours";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -188,6 +188,7 @@ function onWeight(p) {
     state.rec.points.push({ t, g: L.grams, flow: L.flow, ms: p.ms });
     if (t > MAX_BREW_S) stopBrew();
     speakDueCues(t);
+    guideStep(t);
     if (state.rec) checkLift(t);
   }
   state.dirty = true;
@@ -217,6 +218,9 @@ function send(cmd, d1, d2) { state.link?.write(command(cmd, d1, d2)); }
 
 function startBrew() {
   endWeigh();
+  primeAudio();
+  state.guide = state.plan.length ? new PourGuide(state.plan) : null;
+  state.guideNow = null; state.paceMem = {};
   saveSettings();
   if (Number($("dose").value) > 0) state.link?.write(powderWeightCommand(Number($("dose").value))); // ratio on the scale (firmware ≥ 4)
   primeSpeech();
@@ -647,7 +651,9 @@ function renderPace(t) {
     ? `<span class="rate-msg ${rateClass(f, tr)}" style="flex-basis:100%">${f.toFixed(1)} g/s · ${
       f > tr * (1 + BAND) ? "slow down" : f < tr * (1 - BAND) ? "speed up" : "steady"}</span>` : "";
   const rate = p.neededRate === null ? "" : `<span>pour ≈ <b>${p.neededRate.toFixed(1)} g/s</b> to hit ${p.next.g} g by ${fmtTime(p.next.t).slice(0, -2)}</span>`;
-  el.innerHTML = `<span class="big ${cls(d)}">${d >= 0 ? "+" : ""}${d.toFixed(0)} g</span>
+  const guide = guideHtml();
+  // guided steps replace the "ahead/behind the clock" numbers, which contradict them during a fast bloom
+  el.innerHTML = guide ? `${guide}${rateMsg}${cue}` : `<span class="big ${cls(d)}">${d >= 0 ? "+" : ""}${d.toFixed(0)} g</span>
     <span>target now ${p.target.toFixed(0)} g</span>${rate}${rateMsg}${cue}`;
 }
 
@@ -808,7 +814,7 @@ function saveSettings() {
   store.set(SETTINGS_KEY, JSON.stringify({ plan: $("plan").value, dose: $("dose").value,
     dripper: $("dripper").value || state.savedDripper || "v60", recipeId: state.recipeId || null,
     name: $("name").value, coffeeId: $("coffeeSel").value || state.savedCoffeeId || "", autostart: $("autostart").checked, cues: state.cues, speakCues: $("speakCues").checked,
-    targetRate: $("targetRate").value, dripperG: $("dripperG").value, grinder: $("grinder").value || state.savedGrinder || "kultra", myDose: state.myDose || null }));
+    targetRate: $("targetRate").value, dripperG: $("dripperG").value, grinder: $("grinder").value || state.savedGrinder || "kultra", myDose: state.myDose || null, tones: $("tones").checked }));
   renderCueList();
   state.dirty = true;
 }
@@ -830,6 +836,7 @@ function loadSettings() {
       state.myDose = Number(s.myDose) || Number(s.dose) || null;
       state.recipeId = s.recipeId || null;
       $("speakCues").checked = s.speakCues !== false;
+      $("tones").checked = s.tones !== false;
     }
   } catch { /* defaults */ }
   saveSettings();
@@ -1318,6 +1325,46 @@ function scaleAndUse(r, dose) {
   const msg = `Saved and loaded “${rec.name}”. ${loadedMsg(same || rec).replace(/^Loaded “[^”]*”\.\s*/, "")}`;
   $("recipeStatus").textContent = [msg, ...out.warnings].join(" ");
   $("recipeLoaded").insertAdjacentHTML("beforeend", out.warnings.length ? `<br><span class="err">${escapeHtml(out.warnings.join(" "))}</span>` : "");
+}
+
+// ------------------------------------------------------------------ guided pouring and tones
+let audio = null;
+/** iOS only plays sound after a tap: create and resume the audio context inside the Start tap. */
+function primeAudio() {
+  try { audio ??= new (window.AudioContext || window.webkitAudioContext)(); audio.resume?.(); } catch { audio = null; }
+}
+function tone(freq, ms, delay = 0, vol = 0.3) {
+  if (!audio) return;
+  const t0 = audio.currentTime + delay, o = audio.createOscillator(), g = audio.createGain();
+  o.type = "sine"; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(vol, t0 + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + ms / 1000);
+  o.connect(g).connect(audio.destination); o.start(t0); o.stop(t0 + ms / 1000 + 0.02);
+}
+const SOUNDS = {
+  tick: () => tone(660, 90),                         // 3-2-1 before the next pour
+  go: () => tone(880, 260),                          // pour now
+  stop: () => { tone(990, 90); tone(990, 90, 0.14); }, // a few grams left: get ready to stop
+  fast: () => tone(1250, 120),                       // too fast: high
+  slow: () => tone(320, 200),                        // too slow: low
+};
+function guideStep(t) {
+  if (!state.guide || state.rec?.dryAt != null) return;
+  const r = state.guide.update(t, state.live.grams);
+  state.guideNow = r;
+  if (!$("tones").checked) return;
+  for (const ev of r.events) SOUNDS[ev]?.();
+  if (r.phase === "pour") { const p = paceTone(t, state.live.flowS, state.targetRate, state.paceMem); if (p) SOUNDS[p](); }
+}
+function guideHtml() {
+  const r = state.guideNow;
+  if (!r || r.phase === "done") return "";
+  const s = r.step, n = state.guide.steps.length;
+  return r.phase === "pour"
+    ? `<div class="step"><span class="huge">Pour to ${Math.round(s.to)} g</span><span class="togo">${Math.ceil(r.toGo)} g to go</span>
+        <span class="note">step ${s.i + 1} of ${n}</span></div>`
+    : `<div class="step"><span class="huge">Wait</span><span class="togo">${Math.ceil(r.nextIn)} s</span>
+        <span class="note">then pour to ${Math.round(s.to)} g (step ${s.i + 1} of ${n})</span></div>`;
 }
 
 // ------------------------------------------------------------------ weighing the dose
@@ -1832,7 +1879,7 @@ $("camOn").onchange = (e) => setCamera(e.target.checked);
 $("camFlip").onclick = () => cam?.on && !cam.recording && setCamera(true, cam.facing === "user" ? "environment" : "user");
 $("reset").onclick = () => send(CMD.timerReset);
 $("smoothing").onchange = (e) => send(CMD.flowSmoothing, e.target.checked ? 1 : 0);
-for (const id of ["plan", "dose", "name", "autostart", "targetRate", "dripperG"]) $(id).addEventListener("change", saveSettings);
+for (const id of ["plan", "dose", "name", "autostart", "targetRate", "dripperG", "tones"]) $(id).addEventListener("change", saveSettings);
 $("dlJson").onclick = () => {
   if (!state.last) return;
   const stored = loadHistory().find((b) => (b.id || b.date) === state.lastId);

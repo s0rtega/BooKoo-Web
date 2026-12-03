@@ -35,6 +35,9 @@
   #weight { color: var(--weight); } #flow { color: var(--flow); }
   .pace { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; font-variant-numeric: tabular-nums; }
   .pace .big { font-size: 22px; font-weight: 700; }
+  .pace .step { flex-basis: 100%; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+  .pace .step .huge { font-size: 34px; font-weight: 800; }
+  .pace .step .togo { font-size: 26px; font-weight: 700; }
   .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
   .controls { display: flex; flex-wrap: wrap; gap: 8px; }
   canvas { width: 100%; height: 300px; display: block; }
@@ -148,11 +151,14 @@
       <ol class="steps">
         <li><b>Connect</b> the scale (Connect scale). The first time, weigh your dripper with a rinsed paper and enter it in
           <i>Dripper + wet paper</i> below.</li>
-        <li><b>Set up the brew:</b> pick the coffee from <i>My coffees</i>, and check the plan, dose and target pour rate.</li>
+        <li><b>Set up the brew:</b> pick the coffee and the recipe, then tap <b>Weigh</b> next to Dose and weigh the beans
+          on the scale (it says how many beans to add or take out). Grind them.</li>
         <li><b>Put everything on the scale:</b> server, dripper with the rinsed paper, and the ground coffee in it.</li>
         <li><b>Tap Start brew.</b> The scale tares itself, and recording starts the moment water hits the coffee. Keep
           <i>Start when water hits the scale</i> ticked.</li>
-        <li><b>Pour</b> following the pace bar: green g/s means on target, and "slow down" / "speed up" tell you which way.
+        <li><b>Pour</b> following the steps: "Pour to 120 g" with the grams to go, then "Wait" with a countdown.
+          With <i>Tones</i> on, keep your eyes on the coffee: a double beep means a few grams left (stop soon),
+          3-2-1 ticks then a long beep mean pour now, a low tone means pour faster and a high one slower. Silence is good.
           Don't lean on the scale or rest the kettle on it. A swirl is fine.</li>
         <li>When the water has drained and the bed looks dry, tap <b>Bed dry</b>.</li>
         <li><b>Lift the dripper off</b> the server and put it aside. The recording stops by itself after about 3 seconds
@@ -180,6 +186,7 @@
     <button id="reset" disabled>Reset timer</button>
     <label class="check"><input type="checkbox" id="smoothing" disabled> Flow smoothing</label>
     <label class="check"><input type="checkbox" id="autostart" checked> Start when water hits the scale</label>
+    <label class="check"><input type="checkbox" id="tones" checked> Tones</label>
     <label class="check"><input type="checkbox" id="camOn"> Record video</label>
   </section>
 

@@ -82,3 +82,48 @@ export function doseAdvice(measured, target, beanG = 0.15) {
   const beans = Math.max(1, Math.round(Math.abs(d) / beanG));
   return { ok: false, text: d > 0 ? `${d.toFixed(1)} g over: take out about ${beans} bean${beans > 1 ? "s" : ""}.` : `${(-d).toFixed(1)} g under: add about ${beans} bean${beans > 1 ? "s" : ""}.` };
 }
+
+/**
+ * Guided pouring: which step you're on, how much is left, when the next pour starts, and when to sound
+ * a tone. Steps advance on weight (held for holdS, so a swirl or a bump doesn't count), not on time.
+ *   update(t, g) → { phase: "pour"|"wait"|"done", step, toGo, nextIn, events: ["tick"|"go"|"stop"] }
+ */
+export class PourGuide {
+  constructor(plan, { lead = 6, holdS = 0.5, tol = 1.5 } = {}) {
+    this.steps = pourSteps(plan); this.lead = lead; this.holdS = holdS; this.tol = tol;
+    this.i = 0; this.heldSince = null; this.fired = new Set();
+  }
+  once(key, events, name) { if (!this.fired.has(key)) { this.fired.add(key); events.push(name); } }
+  update(t, g) {
+    const events = [];
+    let step = this.steps[this.i];
+    // done with this step once the weight has held at the target
+    if (step && g >= step.to - this.tol) {
+      this.heldSince ??= t;
+      if (t - this.heldSince >= this.holdS) { this.i++; this.heldSince = null; step = this.steps[this.i]; }
+    } else this.heldSince = null;
+    if (!step) return { phase: "done", step: null, toGo: 0, nextIn: null, events };
+    const early = g > step.from + 3; // already pouring the next step
+    if (t < step.startAt - 0.2 && !early) {
+      const nextIn = step.startAt - t;
+      if (step.i > 0) for (const n of [3, 2, 1]) if (nextIn <= n && nextIn > n - 1) this.once(`${step.i}:${n}`, events, "tick");
+      return { phase: "wait", step, toGo: step.to - g, nextIn, events };
+    }
+    if (step.i > 0) this.once(`${step.i}:go`, events, "go");
+    if (g >= step.to - this.lead) this.once(`${step.i}:stop`, events, "stop");
+    return { phase: "pour", step, toGo: Math.max(0, step.to - g), nextIn: null, events };
+  }
+}
+
+/**
+ * A pace tone when the pour has been outside the target band for a while: "slow" (pour faster) or "fast"
+ * (pour slower). Silence means good. mem keeps the timing between calls.
+ */
+export function paceTone(t, flow, target, mem, { band = 0.2, pouring = 0.8, afterS = 2, everyS = 4.5 } = {}) {
+  if (!target || !(flow > pouring)) { mem.outSince = null; return null; }
+  const dir = flow > target * (1 + band) ? "fast" : flow < target * (1 - band) ? "slow" : null;
+  if (!dir || dir !== mem.dir) { mem.dir = dir; mem.outSince = dir ? t : null; return null; }
+  if (t - mem.outSince < afterS || t - (mem.lastAt ?? -1e9) < everyS) return null;
+  mem.lastAt = t;
+  return dir;
+}

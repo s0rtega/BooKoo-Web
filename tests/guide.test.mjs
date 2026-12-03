@@ -45,3 +45,32 @@ test("dose advice in beans", () => {
   assert.deepEqual(doseAdvice(19.8, 20), { ok: false, text: "0.2 g under: add about 1 bean." });
   assert.equal(doseAdvice(20.05, 20).ok, true);
 });
+
+import { PourGuide, paceTone } from "../guide.js";
+
+test("guided pour: steps advance on held weight, wait with a countdown, stop tone before the target", () => {
+  const g = new PourGuide("0:10=50,0:40=120", { lead: 6 });
+  let r = g.update(0, 0); assert.equal(r.phase, "pour"); assert.equal(r.step.to, 50); assert.deepEqual(r.events, []);
+  r = g.update(5, 45); assert.deepEqual(r.events, ["stop"]); assert.equal(Math.round(r.toGo), 5);
+  r = g.update(6, 50); assert.equal(r.phase, "pour"); // reached, not held yet
+  r = g.update(6.6, 50.2); assert.equal(r.phase, "wait"); assert.equal(Math.round(r.nextIn), 3);
+  r = g.update(7.5, 50.2); assert.deepEqual(r.events, ["tick"]);
+  r = g.update(10, 51); assert.deepEqual(r.events, ["go"]); assert.equal(r.phase, "pour");
+  g.update(11, 52); // a swirl spike to 125 for 0.2 s doesn't finish the step
+  r = g.update(20, 125); r = g.update(20.2, 100); assert.equal(r.phase, "pour"); assert.equal(r.step.to, 120);
+  g.update(30, 120); r = g.update(30.6, 120); assert.equal(r.phase, "done");
+});
+
+test("pace tones only after 2 s outside the band, at most every 4.5 s, and never when on pace", () => {
+  const m = {};
+  assert.equal(paceTone(0, 8, 5, m), null);
+  assert.equal(paceTone(1, 8, 5, m), null);
+  assert.equal(paceTone(2.1, 8, 5, m), "fast");
+  assert.equal(paceTone(3, 8, 5, m), null);
+  assert.equal(paceTone(6.7, 8, 5, m), "fast");
+  assert.equal(paceTone(7, 5, 5, m), null);
+  assert.equal(paceTone(7.5, 2, 5, m), null);
+  assert.equal(paceTone(9.6, 2, 5, m), null); // 2 s out, but a tone 2.9 s ago
+  assert.equal(paceTone(11.3, 2, 5, m), "slow");
+  assert.equal(paceTone(12, 0.2, 5, m), null);
+});

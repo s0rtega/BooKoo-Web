@@ -422,7 +422,11 @@ function loadSettings() {
 
 // ------------------------------------------------------------------ wiring
 $("connect").onclick = async () => {
-  try { onConnected(await connectBle()); } catch (err) { setStatus(err.name === "NotFoundError" ? "No scale chosen" : `Could not connect: ${err.message}`); }
+  try { onConnected(await connectBle()); } catch (err) {
+    console.error("connect failed", err);
+    setStatus(err && err.name === "NotFoundError" ? "No scale chosen"
+      : `Could not connect: ${(err && (err.message || err.name)) || String(err)}`);
+  }
 };
 $("demo").onclick = () => {
   const speed = Number(new URLSearchParams(location.search).get("speed")) || 1;

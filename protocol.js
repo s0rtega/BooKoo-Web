@@ -2,9 +2,11 @@
 // https://github.com/BooKooCode/OpenSource/blob/main/bookoo_ultra_scale/protocols.md
 // Pure functions only (no browser APIs), so they run in Node tests too.
 
-export const SERVICE = 0x0ffe;
-export const CHAR_COMMAND = 0xff12; // write
-export const CHAR_DATA = 0xff11;    // notify
+// Full 128-bit UUIDs: some iOS Web Bluetooth apps (Bluefy) reject the short numeric form.
+export const uuid16 = (n) => `0000${n.toString(16).padStart(4, "0")}-0000-1000-8000-00805f9b34fb`;
+export const SERVICE = uuid16(0x0ffe);
+export const CHAR_COMMAND = uuid16(0xff12); // write
+export const CHAR_DATA = uuid16(0xff11);    // notify
 
 export const PRODUCT = 0x03;
 export const TYPE_COMMAND = 0x0a;

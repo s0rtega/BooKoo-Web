@@ -50,29 +50,42 @@ li{margin:2px 0;overflow-wrap:anywhere}
   log("Browser: " + navigator.userAgent);
   log("In a frame: " + (window.self !== window.top));
   log("navigator.bluetooth present: " + ("bluetooth" in navigator));
+  // Full 128-bit UUIDs: Bluefy rejects the short numeric form (0x0ffe).
+  const U = (n) => "0000" + n.toString(16).padStart(4, "0") + "-0000-1000-8000-00805f9b34fb";
+  const SVC = U(0x0ffe), SVC2 = U(0x0fff), DATA = U(0xff11);
+  // Some bridges throw strings or plain objects: show whatever we got.
+  const describe = (e) => {
+    if (e == null) return String(e);
+    if (typeof e !== "object") return typeof e + ": " + String(e);
+    const parts = [e.name, e.message, e.code != null ? "code " + e.code : ""].filter(Boolean);
+    let json = ""; try { json = JSON.stringify(e, Object.getOwnPropertyNames(e)); } catch {}
+    return (parts.join(" · ") || "(no name/message)") + (json && json !== "{}" ? " · " + json : "");
+  };
+  let step = "start";
 
   const run = async (showAll) => {
     log("Button pressed (" + (showAll ? "all devices" : "BOOKOO only") + ")");
     if (!("bluetooth" in navigator)) { verdict("No Web Bluetooth in this browser or app.", false); return; }
     try {
       const avail = navigator.bluetooth.getAvailability ? await timeout(navigator.bluetooth.getAvailability(), 5000, "getAvailability").catch((e) => e.message) : "unknown";
-      log("Bluetooth available: " + avail);
+      step = "getAvailability"; log("Bluetooth available: " + avail);
       log(showAll ? "Opening picker with ALL devices…" : "Opening picker (BOOKOO devices only)…");
+      step = "requestDevice";
       const dev = await timeout(navigator.bluetooth.requestDevice(showAll
-        ? { acceptAllDevices: true, optionalServices: [0x0ffe, 0x0fff] }
-        : { filters: [{ services: [0x0ffe] }, { namePrefix: "BOOKOO" }, { namePrefix: "BooKoo" }, { namePrefix: "Bookoo" }],
-            optionalServices: [0x0ffe, 0x0fff] }), 60000, "The device picker");
+        ? { acceptAllDevices: true, optionalServices: [SVC, SVC2] }
+        : { filters: [{ services: [SVC] }, { namePrefix: "BOOKOO" }, { namePrefix: "BooKoo" }, { namePrefix: "Bookoo" }],
+            optionalServices: [SVC, SVC2] }), 60000, "The device picker");
       log("Picked: " + (dev.name || "(no name)"));
       log("Connecting…");
-      const server = await dev.gatt.connect();
+      step = "gatt.connect"; const server = await dev.gatt.connect();
       log("Connected: " + server.connected);
       try {
         const all = await server.getPrimaryServices();
-        log("Services: " + all.map((x) => x.uuid.slice(4, 8)).join(", "));
+        log("Services: " + all.map((x) => x.uuid).join(", "));
       } catch (e) { log("Could not list services: " + e.name); }
-      const svc = await server.getPrimaryService(0x0ffe);
+      step = "getPrimaryService"; const svc = await server.getPrimaryService(SVC);
       log("Found scale service 0FFE");
-      const ch = await svc.getCharacteristic(0xff11);
+      step = "getCharacteristic"; const ch = await svc.getCharacteristic(DATA);
       log("Found weight characteristic FF11");
       setTimeout(() => { if (!n) { verdict("Connected, but no weight data arrived.", false); log("No weight packets after 6 s"); } }, 6000);
       let n = 0, raw = 0;
@@ -86,12 +99,13 @@ li{margin:2px 0;overflow-wrap:anywhere}
         $("sub").textContent = `grams · ${f.toFixed(1)} g/s · battery ${b[13]}%`;
         if (++n === 1) { verdict("It works: live weight from the scale.", true); log("First packet: sign byte 0x" + b[6].toString(16)); }
       });
-      await ch.startNotifications();
+      step = "startNotifications"; await ch.startNotifications();
       log("Listening for weight…");
     } catch (err) {
       verdict(err.name === "NoAnswer" ? "Bluetooth doesn't answer on this page (the frame blocks it)."
-        : err.name === "NotFoundError" ? "No scale chosen (or the picker was blocked)." : "Blocked: " + err.name, false);
-      log(err.name + ": " + err.message);
+        : err && err.name === "NotFoundError" ? "No scale chosen (or the picker was blocked)."
+        : "Failed at " + step + ": " + describe(err), false);
+      log("Error at step " + step + ": " + describe(err));
     }
   };
   $("go").addEventListener("click", () => run(false));

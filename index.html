@@ -199,8 +199,14 @@
     </details>
   </section>
 
+  <section class="panel note" id="resultHint">
+    After each brew, this is where you get the <b>per-pour table</b> (rate, wobble, on target), the <b>tasting form</b> with the
+    flavour wheel and <b>🎓 Guide me through tasting</b>, and the <b>coach</b>. To look at or taste an earlier brew, tap
+    <b>Open</b> in the history below.
+  </section>
+
   <section class="panel hidden stack" id="result">
-    <h3>Last brew</h3>
+    <h3 id="resultTitle">Last brew</h3>
     <div id="summary"></div>
 
     <h3 style="margin-top:6px">How did it taste?</h3>
@@ -275,6 +281,7 @@
       <tbody id="history"></tbody></table>
   </section>
 
+  <p class="note"><span id="ver"></span> · if something described as new is missing, wait a few minutes and reload: the site can take up to 10 minutes to update.</p>
   <p class="note">Uses BooKoo's open BLE protocol (Themis Ultra and Mini). Firmware updates and calibration
     stay in the BooKoo app.</p>
 </main>

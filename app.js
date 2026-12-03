@@ -24,6 +24,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
+const APP_VERSION = "2026-12-03 · tasting + beans";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -318,6 +319,8 @@ function showResult(rec) {
   }
   $("summary").innerHTML = html;
   $("result").classList.remove("hidden");
+  $("resultHint").classList.add("hidden");
+  $("resultTitle").textContent = "Last brew";
 }
 
 const cls = (diff) => (Math.abs(diff) <= 5 ? "ok" : Math.abs(diff) <= 15 ? "warn" : "bad");
@@ -373,7 +376,7 @@ function renderHistory() {
     const rating = b.taste?.rating ? `${b.taste.rating}/10` : "–";
     return `<tr><td>${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</td>
       <td>${escapeHtml(b.taste?.coffee || b.name || "–")}</td><td>${total.toFixed(0)} g</td><td>${rating}</td>
-      <td>${b.coaching ? `<button data-view="${i}">Coaching</button> ` : ""}<button data-dl="${i}">.json</button> <button data-del="${i}" title="Delete">✕</button></td></tr>`;
+      <td><button data-view="${i}">Open</button> <button data-dl="${i}">.json</button> <button data-del="${i}" title="Delete">✕</button></td></tr>`;
   }).join("") : `<tr><td colspan="5" class="note">No brews yet.</td></tr>`;
 }
 
@@ -914,11 +917,41 @@ async function runCoach() {
   }
 }
 
-function showStoredCoaching(b) {
-  $("result").classList.remove("hidden");
-  $("summary").innerHTML = `<p class="note">Brew from ${escapeHtml(new Date(b.date).toLocaleString())}${b.taste?.rating ? ` · rated ${b.taste.rating}/10` : ""}${b.taste?.notes ? ` · “${escapeHtml(b.taste.notes)}”` : ""}</p>`;
-  renderCoaching(b.coaching, true);
+/** Open a brew from the history: its curve, per-pour table, tasting form (filled in if tasted) and coaching. */
+function openBrew(b) {
+  if (state.rec) return;
+  const rec = {
+    startedAt: b.date, points: (b.points || []).map((p) => ({ t: p.time, g: p.weight, flow: p.flowRate ?? 0, ms: p.scaleMs ?? null })),
+    events: b.autoEvents || [], name: b.name || "", dose: b.dose ?? null, planText: b.plan || "", scale: b.scale || "",
+    targetRate: b.targetRate ?? null, dryAt: b.dryAt ?? null, dripperG: b.dripperG ?? null,
+    coffeeId: b.coffeeId ?? null, experiment: b.experiment ?? null,
+  };
+  if (rec.points.length < 5) return;
+  state.last = rec;
+  state.lastId = b.id || b.date;
+  state.dirty = true;
+  showResult(rec);
+  resetTaste();
+  if (b.taste) fillTaste(b.taste);
+  if (b.coaching) renderCoaching(b.coaching, true);
+  $("resultTitle").textContent = `Brew from ${new Date(b.date).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`;
   $("result").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+/** Put a stored tasting back into the form. */
+function fillTaste(t) {
+  state.rating = t.rating ?? null;
+  for (const x of $("rating").children) x.setAttribute("aria-pressed", String(Number(x.textContent) === state.rating));
+  state.sensory = { ...(t.sensory || {}) };
+  state.tags = new Set(t.tags || []);
+  paintTasting();
+  $("tasteNotes").value = t.notes || "";
+  $("tChanged").value = t.changed || "";
+  if (t.coffee) $("tCoffee").value = t.coffee;
+  if (t.grind) $("tGrind").value = t.grind;
+  if (t.waterC) $("tTemp").value = t.waterC;
+  if (t.drinkG) $("tDrink").value = t.drinkG;
+  renderChanges();
 }
 
 function renderCoaching(c, past) {
@@ -1189,7 +1222,7 @@ $("dlCsv").onclick = () => state.last && download(exportFileName(state.last, "cs
 $("history").onclick = (e) => {
   const h = loadHistory();
   const dl = e.target.dataset.dl, del = e.target.dataset.del, view = e.target.dataset.view;
-  if (view !== undefined) showStoredCoaching(h[view]);
+  if (view !== undefined) openBrew(h[view]);
   if (dl !== undefined) { const b = h[dl]; download(exportFileName({ startedAt: b.date }, "json"), JSON.stringify(b, null, 1), "application/json"); }
   if (del !== undefined && confirm("Delete this brew from the history?")) { h.splice(del, 1); saveHistory(h); renderHistory(); }
 };
@@ -1201,5 +1234,6 @@ initCoach();
 renderExperiment();
 initBeans();
 initGuide();
+$("ver").textContent = `Version ${APP_VERSION}`;
 renderHistory();
 requestAnimationFrame(render);

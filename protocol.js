@@ -131,9 +131,12 @@ export function parsePlan(text) {
       const [tm, g] = part.split("=");
       return { t: parseTime(tm), g: Number(g) };
     })
-    .filter((p) => Number.isFinite(p.t) && Number.isFinite(p.g))
-    .sort((a, b) => a.t - b.t);
+    // bounded: a plan from a link or the coach can't make the charts loop for ever (0–60 min, 0–5 kg, 30 points)
+    .filter((p) => Number.isFinite(p.t) && Number.isFinite(p.g) && p.t >= 0 && p.t <= MAX_PLAN_S && p.g >= 0 && p.g <= MAX_PLAN_G)
+    .sort((a, b) => a.t - b.t)
+    .slice(0, MAX_PLAN_POINTS);
 }
+export const MAX_PLAN_S = 3600, MAX_PLAN_G = 5000, MAX_PLAN_POINTS = 30;
 
 export function parseTime(s) {
   s = String(s).trim();

@@ -94,3 +94,18 @@ test("steady pours show low wobble and full time on target; surging pours don't"
   assert.equal(s.targetRateGs, 5);
   assert.ok("rateWobbleGs" in s.pours[0] && "onTargetPct" in s.pours[0]);
 });
+
+test("the coach calls the Messages API directly, with the browser header and no third-party library", async () => {
+  const { claudeRequest, API_VERSION } = await import("../coach.js");
+  const r = claudeRequest({ apiKey: "sk-test", system: "s", content: [{ type: "text", text: "hi" }], schema: { type: "object" }, effort: "low", maxTokens: 10 });
+  assert.equal(r.headers["x-api-key"], "sk-test");
+  assert.equal(r.headers["anthropic-version"], API_VERSION);
+  assert.equal(r.headers["anthropic-dangerous-direct-browser-access"], "true");
+  assert.equal(r.headers["anthropic-beta"], "server-side-fallback-2026-07-01");
+  const body = JSON.parse(r.body);
+  assert.equal(body.model, MODEL); assert.equal(body.fallbacks, "default");
+  assert.deepEqual(body.output_config, { effort: "low", format: { type: "json_schema", schema: { type: "object" } } });
+  assert.equal(explainError(401), "Your API key was rejected. Check it in Coach settings.");
+  assert.match(explainError(400, null, "bad schema"), /bad schema/);
+  assert.match(explainError(null, new TypeError("Failed to fetch")), /Couldn't reach Claude/);
+});

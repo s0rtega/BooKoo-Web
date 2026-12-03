@@ -85,3 +85,9 @@ test("export: the JSON fields tools/brew_curve.py reads, CSV and file name", () 
   assert.equal(toCsv(session), "time_s,weight_g,flow_gs,scale_ms\n0.12,1.23,0.50,100\n1.00,5.00,4.00,\n");
   assert.equal(exportFileName(session, "json"), "brew-2026-12-03-0805.json");
 });
+
+test("plans are bounded: 0–60 min, 0–5000 g, 30 points", async () => {
+  const { parsePlan } = await import("../protocol.js");
+  assert.deepEqual(parsePlan("0:45=45,1e300=300,0:50=1e300,61:00=300,-1=5"), [{ t: 45, g: 45 }]);
+  assert.equal(parsePlan(Array.from({ length: 50 }, (_, i) => `${i}=${i}`).join(",")).length, 30);
+});

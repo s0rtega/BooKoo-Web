@@ -36,7 +36,16 @@ test("a link can't smuggle in ids, extra fields or nonsense values", () => {
   assert.equal(r.doseG, null);
   assert.equal(r.waterC, null);
   assert.equal(r.name.length, 80);
-  assert.throws(() => normalizeRecipe({ name: "no plan", plan: "lots of water" }), /no valid plan/);
+  assert.throws(() => normalizeRecipe({ name: "no plan", plan: "lots of water" }), /invalid plan/);
+});
+
+test("a plan that would hang the charts is refused, not half-loaded", () => {
+  for (const plan of ["0:45=45,1e300=300", "0:45=45,0:50=1e300", "99999999:00=300", "1:1e17=300", "0:45=45,oops,1:30=300"]) {
+    assert.throws(() => normalizeRecipe({ name: "x", plan }), /invalid plan/, plan);
+    const url = recipeLink({ name: "x", dripper: "v60", plan }, BASE);
+    assert.throws(() => recipesFromHash(url.slice(url.indexOf("#"))), /invalid plan/, plan);
+  }
+  assert.equal(normalizeRecipe({ name: "ok", plan: "0:45=50,3:10=300" }).plan, "0:45=50,3:10=300");
 });
 
 test("drippers are recognised from free text, and recipes group by dripper", () => {

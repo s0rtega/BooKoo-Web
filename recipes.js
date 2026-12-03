@@ -29,7 +29,8 @@ const num = (x, lo, hi) => { const v = Number(x); return Number.isFinite(v) && v
 export function normalizeRecipe(r) {
   if (!r || typeof r !== "object") throw new Error("Not a recipe.");
   const plan = clip(r.plan, 300);
-  if (!parsePlan(plan).length) throw new Error(`The recipe "${clip(r.name, 60) || "?"}" has no valid plan (m:ss=grams, …).`);
+  const parts = plan.split(",").filter((x) => x.trim()).length;
+  if (!parts || parsePlan(plan).length !== parts) throw new Error(`The recipe "${clip(r.name, 60) || "?"}" has an invalid plan: use m:ss=grams, up to 60 minutes and 5000 g.`);
   const cues = Array.isArray(r.cues) ? r.cues.slice(0, 20)
     .map((c) => ({ at: clip(c?.at, 8), say: clip(c?.say, 120) }))
     .filter((c) => Number.isFinite(parseTime(c.at)) && c.say) : [];

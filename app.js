@@ -28,7 +28,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-03 · brew video";
+const APP_VERSION = "2026-12-03 · security fixes";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -417,7 +417,11 @@ function drawOverlay(ctx, w, h) {
 
 async function setCamera(on, facing) {
   $("camPanel").classList.toggle("hidden", !on);
-  if (!on) { cam?.close(); $("camStatus").textContent = ""; return; }
+  if (!on) {
+    if (cam?.recording) { const rec = state.rec; cam.stop().then((f) => { cam.close(); showVideo(f, rec || state.last); }); }
+    else cam?.close();
+    $("camStatus").textContent = ""; return;
+  }
   if (!cameraSupported()) {
     $("camStatus").textContent = "This browser can't record video. Bluefy needs camera access: iPhone Settings → Bluefy → Camera.";
     return;
@@ -463,6 +467,8 @@ function showVideo(file, rec) {
     $("vDl").onclick();
   };
 }
+
+function selectOnTap(el) { const i = el.querySelector("input"); i?.addEventListener("click", () => i.select()); }
 
 function download(name, text, type) {
   const a = document.createElement("a");
@@ -540,7 +546,7 @@ function drawChart(rec, tNow) {
   const X = (t) => L + (t / tMax) * (W - L - R);
   const Yg = (g) => H - B - (g / gMax) * (H - T - B);
   c.font = "11px system-ui"; c.fillStyle = col("--muted"); c.strokeStyle = col("--line"); c.lineWidth = 1;
-  const step = tMax > 150 ? 30 : 15;
+  const step = tickStep(tMax);
   for (let s = 0; s <= tMax; s += step) {
     c.beginPath(); c.moveTo(X(s), T); c.lineTo(X(s), H - B); c.stroke();
     c.fillText(fmtTime(s).slice(0, -2), Math.min(X(s) - 12, W - 26), H - 7);
@@ -564,6 +570,9 @@ function drawChart(rec, tNow) {
   if (state.rec) { c.strokeStyle = col("--muted"); c.beginPath(); c.moveTo(X(tNow), T); c.lineTo(X(tNow), H - B); c.stroke(); }
   drawFlowChart(rec, tNow, tMax);
 }
+
+// at most ~12 time ticks, whatever the plan says
+const tickStep = (tMax) => Math.max(tMax > 150 ? 30 : 15, Math.ceil(tMax / 12 / 15) * 15);
 
 const rateClass = (f, target) => {
   const off = Math.abs(f - target) / target;
@@ -600,12 +609,12 @@ function drawFlowChart(rec, tNow, tMax) {
   const X = (t) => L + (t / tMax) * (W - L - R);
   const Y = (f) => H - B - (Math.max(0, f) / fMax) * (H - T - B);
   c.font = "11px system-ui"; c.lineWidth = 1;
-  const step = tMax > 150 ? 30 : 15;
+  const step = tickStep(tMax);
   for (let s = 0; s <= tMax; s += step) {
     c.strokeStyle = col("--line"); c.beginPath(); c.moveTo(X(s), T); c.lineTo(X(s), H - B); c.stroke();
     c.fillStyle = col("--muted"); c.fillText(fmtTime(s).slice(0, -2), Math.min(X(s) - 12, W - 26), H - 6);
   }
-  const fStep = fMax > 12 ? 4 : 2;
+  const fStep = Math.max(fMax > 12 ? 4 : 2, Math.ceil(fMax / 10));
   for (let f = 0; f <= fMax; f += fStep) c.fillText(`${f}`, 2, Y(f) + 4);
   if (target) {
     c.globalAlpha = 0.16; c.fillStyle = col("--ok");
@@ -732,18 +741,28 @@ function renderCueList() {
 
 // ------------------------------------------------------------------ coach
 let coachCtl = null;
-function initCoach() {
-  // one-time profile import: a link ending in #profile=<base64url text> fills the profile, then the link is cleaned
+const PROFILE_MAX = 2000;
+/** A link ending in #profile=<base64url text>: ask, then replace the brewer profile. Works on load and when pasted into an open app. */
+function handleProfileLink() {
   const m = location.hash.match(/^#profile=([A-Za-z0-9_-]+)/);
   if (m) {
     try {
       const b = atob(m[1].replace(/-/g, "+").replace(/_/g, "/"));
       const text = new TextDecoder().decode(Uint8Array.from(b, (c) => c.charCodeAt(0)));
-      store.set(PROFILE_KEY, text);
-      setStatus("Brewer profile saved on this phone.");
+      if (text.length > PROFILE_MAX) setStatus(`That profile link is too long (over ${PROFILE_MAX} characters). Not saved.`);
+      else if (confirm(`Replace your brewer profile with the one in this link?\n\n${text.slice(0, 400)}${text.length > 400 ? "…" : ""}`)) {
+        store.set(PROFILE_KEY, text.trim());
+        setStatus("Brewer profile saved on this phone.");
+      } else setStatus("Profile link ignored.");
     } catch { setStatus("That profile link didn't work."); }
     history.replaceState(null, "", location.pathname + location.search);
   }
+  if (m && $("profile")) $("profile").value = store.get(PROFILE_KEY) || "";
+}
+
+function initCoach() {
+  handleProfileLink();
+  window.addEventListener("hashchange", handleProfileLink);
   $("profile").value = store.get(PROFILE_KEY) || "";
   $("profile").addEventListener("change", () => store.set(PROFILE_KEY, $("profile").value.trim()));
   const key = store.get(KEY_KEY);
@@ -1085,11 +1104,13 @@ function renderCoaching(c, past) {
   </div>`;
   out.classList.remove("hidden");
   $("useRecipe").onclick = () => {
-    if (nr.plan && parsePlan(nr.plan).length) $("plan").value = nr.plan;
-    if (nr.doseG) $("dose").value = nr.doseG;
-    if (nr.pourRateGs > 0) $("targetRate").value = nr.pourRateGs;
-    state.cues = (c.cues || []).filter((q) => Number.isFinite(parseTime(q.at)) && q.say)
-      .sort((a, b) => parseTime(a.at) - parseTime(b.at));
+    let r;
+    try { r = recipeFromCoaching(c, { dripper: $("dripper").value }); }
+    catch (err) { $("useStatus").textContent = `Not loaded: ${err.message}`; return; }
+    $("plan").value = r.plan;
+    if (r.doseG) $("dose").value = r.doseG;
+    if (r.pourRateGs) $("targetRate").value = r.pourRateGs;
+    state.cues = [...r.cues].sort((a, b) => parseTime(a.at) - parseTime(b.at));
     state.recipeId = null;
     saveSettings(); renderRecipeLoaded();
     $("useStatus").textContent = `Plan${state.cues.length ? " and cues" : ""} loaded${nr.grind ? `. Set the grinder to ${nr.grind}` : ""}${nr.waterC ? ` and the kettle to ${nr.waterC} °C` : ""}.`;
@@ -1254,7 +1275,7 @@ async function shareRecipe(r) {
     if (navigator.share) { await navigator.share({ title: r.name, text: `Pour-over recipe: ${r.name}`, url }); return; }
   } catch (err) { if (err?.name === "AbortError") return; }
   try { await navigator.clipboard.writeText(url); $("recipeStatus").textContent = "Link copied. Paste it anywhere to share."; }
-  catch { $("recipeStatus").innerHTML = `Copy this link: <input type="text" readonly value="${escapeHtml(url)}" onclick="this.select()">`; }
+  catch { $("recipeStatus").innerHTML = `Copy this link: <input type="text" readonly value="${escapeHtml(url)}">`; selectOnTap($("recipeStatus")); }
 }
 
 /** A link ending in #recipe=… : show what it contains and let the brewer add it. */
@@ -1284,6 +1305,7 @@ function showImport(rs, error) {
     ${rs.map((r) => `<div class="recipe-card"><div class="t">${e(r.name)} <span class="note">· ${e(dripperName(r.dripper))}</span></div>
       <div class="note">${e(recipeSummary(r))}</div><div class="plan-text">${e(r.plan)}</div>
       ${r.notes ? `<div>${e(r.notes)}</div>` : ""}${r.source ? `<div class="note">From: ${e(r.source)}</div>` : ""}
+      ${r.cues.length ? `<div class="note">Spoken during the brew: ${r.cues.map((c) => `<b>${e(c.at)}</b> “${e(c.say)}”`).join(" · ")}</div>` : ""}
       ${known.some((x) => sameRecipe(x, r)) ? `<div class="note">Already in My recipes.</div>` : ""}</div>`).join("")}
     <div class="controls"><button id="riUse" class="primary">${rs.length > 1 ? "Add all, use the first" : "Add and use for my next brew"}</button>
       <button id="riAdd">Just add</button><button id="riNo">Ignore</button></div>`;
@@ -1292,13 +1314,14 @@ function showImport(rs, error) {
   $("riUse").onclick = () => {
     addRecipes(rs);
     const r = loadRecipes().find((x) => sameRecipe(x, rs[0]));
+    if (!r) return done("Couldn't save the recipe: this phone's storage for the app is full.");
     useRecipe(r);
     done(loadedMsg(r));
   };
   $("riNo").onclick = () => box.classList.add("hidden");
   if ($("riCopy")) $("riCopy").onclick = async () => {
     try { await navigator.clipboard.writeText(state.importHref); $("riCopied").textContent = "Copied. Now open Bluefy and paste it."; }
-    catch { $("riCopied").innerHTML = `<input type="text" readonly value="${escapeHtml(state.importHref)}" onclick="this.select()">`; }
+    catch { $("riCopied").innerHTML = `<input type="text" readonly value="${escapeHtml(state.importHref)}">`; selectOnTap($("riCopied")); }
   };
 }
 

@@ -4,7 +4,6 @@
 import { sensoryWords } from "./brewlog.js";
 import { LABEL_SCHEMA, LABEL_SYSTEM } from "./coffees.js";
 
-export const SDK_URL = "https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.10.0/+esm";
 export const MODEL = "claude-opus-5-5";
 export const DEFAULT_PLAN = "0:45=45,1:15=120,1:45=180,2:15=230,3:30=300";
 
@@ -78,13 +77,18 @@ export function historyEntry(b) {
 }
 
 /** Turn an SDK or network error into a sentence the brewer can act on. */
-export function explainError(Anthropic, err) {
-  if (Anthropic && err instanceof Anthropic.AuthenticationError) return "Your API key was rejected. Check it in Coach settings.";
-  if (Anthropic && err instanceof Anthropic.PermissionDeniedError) return "This API key isn't allowed to use this model. Check your Console organization.";
-  if (Anthropic && err instanceof Anthropic.RateLimitError) return "Rate limited or out of credit. Wait a minute, or check your Console billing.";
-  if (Anthropic && err instanceof Anthropic.BadRequestError) return `The request was refused: ${err.message}`;
-  if (Anthropic && err instanceof Anthropic.APIConnectionError) return "Couldn't reach Claude. Check your connection and try again.";
-  if (Anthropic && err instanceof Anthropic.APIError) return `Claude returned an error (${err.status ?? "?"}): ${err.message}`;
+/**
+ * A message for the brewer from a failed call. `status` is the HTTP status (null for a network failure),
+ * `apiMessage` the API's own error text, `err` a thrown error when there is no response.
+ */
+export function explainError(status, err, apiMessage = "") {
+  if (status === 401) return "Your API key was rejected. Check it in Coach settings.";
+  if (status === 403) return "This API key isn't allowed to use this model. Check your Console organization.";
+  if (status === 429) return "Rate limited or out of credit. Wait a minute, or check your Console billing.";
+  if (status === 529) return "Claude is overloaded right now. Try again in a minute.";
+  if (status === 400 || status === 413) return `The request was refused: ${apiMessage || "bad request"}`;
+  if (status) return `Claude returned an error (${status})${apiMessage ? `: ${apiMessage}` : ""}`;
+  if (err instanceof TypeError) return "Couldn't reach Claude. Check your connection and try again.";
   return err?.message || String(err);
 }
 
@@ -97,12 +101,6 @@ export async function readBeanLabel({ apiKey, images, profile, signal }) {
   return callClaude({ apiKey, system: LABEL_SYSTEM, content, schema: LABEL_SCHEMA, effort: "low", maxTokens: 4000, signal });
 }
 
-let sdk = null;
-async function loadSdk() {
-  if (!sdk) sdk = (await import(SDK_URL)).default;
-  return sdk;
-}
-
 /** Ask Claude. Resolves with the coaching object; rejects with an Error whose message is shown to the brewer. */
 export async function coachBrew({ apiKey, profile, history, brew, signal }) {
   const c = await callClaude({ apiKey, system: SYSTEM, content: buildCoachMessage({ profile, history, brew }),
@@ -110,27 +108,50 @@ export async function coachBrew({ apiKey, profile, history, brew, signal }) {
   return { ...c, at: new Date().toISOString() };
 }
 
-async function callClaude({ apiKey, system, content, schema, effort, maxTokens, signal }) {
-  let Anthropic;
-  try { Anthropic = await loadSdk(); }
-  catch { throw new Error("Couldn't load the Claude library. Check your connection and try again."); }
-  // The key is the brewer's own, on their own device: that is the case this option exists for.
-  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
-  let msg;
-  try {
-    msg = await client.beta.messages.create({
-      model: MODEL,
-      max_tokens: maxTokens,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+const API_URL = "https://api.anthropic.com/v1/messages";
+export const API_VERSION = "2026-10-21";
+
+/** The request the browser sends: the Messages API, called directly (no third-party library on the page). */
+export function claudeRequest({ apiKey, system, content, schema, effort, maxTokens }) {
+  return {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": apiKey,
+      "anthropic-version": API_VERSION,
+      "anthropic-beta": "server-side-fallback-2026-07-01",
+      // The key is the brewer's own, on their own device: that is the case this header exists for.
+      "anthropic-dangerous-direct-browser-access": "true",
+    },
+    body: JSON.stringify({
+      model: MODEL, max_tokens: maxTokens, fallbacks: "default",
       output_config: { effort, format: { type: "json_schema", schema } },
-      system,
-      messages: [{ role: "user", content }],
-    }, { signal });
-  } catch (err) {
-    if (err?.name === "AbortError" || err instanceof Anthropic.APIUserAbortError) throw new Error("Stopped.");
-    throw new Error(explainError(Anthropic, err));
+      system, messages: [{ role: "user", content }],
+    }),
+  };
+}
+
+const RETRY = new Set([408, 409, 429, 500, 502, 503, 504, 529]);
+async function callClaude({ apiKey, system, content, schema, effort, maxTokens, signal }) {
+  const req = { ...claudeRequest({ apiKey, system, content, schema, effort, maxTokens }), signal, referrerPolicy: "no-referrer" };
+  let res;
+  for (let attempt = 0; ; attempt++) {
+    try { res = await fetch(API_URL, req); }
+    catch (err) {
+      if (err?.name === "AbortError") throw new Error("Stopped.");
+      throw new Error(explainError(null, err));
+    }
+    if (res.ok || !RETRY.has(res.status) || attempt >= 2) break;
+    const wait = Math.min(20, Number(res.headers.get("retry-after")) || 2 * (attempt + 1));
+    await new Promise((ok, no) => {
+      const t = setTimeout(ok, wait * 1000);
+      signal?.addEventListener("abort", () => { clearTimeout(t); no(new Error("Stopped.")); }, { once: true });
+    });
   }
+  let msg;
+  try { msg = await res.json(); } catch { msg = null; }
+  if (!res.ok) throw new Error(explainError(res.status, null, msg?.error?.message || ""));
+  if (!msg) throw new Error("The reply came back in a shape the app couldn't read. Try again.");
   if (msg.stop_reason === "refusal") throw new Error("Claude declined this request. Try rewording, or another photo.");
   if (msg.stop_reason === "max_tokens") throw new Error("The reply was cut off. Try again.");
   const text = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("");

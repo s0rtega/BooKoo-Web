@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src https://api.anthropic.com; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1d1a17">
 <title>Pour-Over Coach</title>
@@ -230,7 +232,8 @@
           <input type="file" id="beanPhoto" accept="image/*" multiple class="hidden">
         </div>
         <p class="note" style="margin:0">Photograph the front and the back of the bag (you can pick both at once). Claude reads the label
-          and fills in the details for you to check. Photos stay on this phone, as small thumbnails.</p>
+          and fills in the details for you to check. The photos are sent to Anthropic (Claude) to read the label; only a small
+          thumbnail is kept on this phone.</p>
         <span class="status" id="beanStatus"></span>
         <div id="beanForm" class="hidden stack"></div>
         <div id="beanList" class="beans"></div>
@@ -334,9 +337,11 @@
           <span class="status" id="keyStatus"></span>
         </div>
         <p class="note">Create a key at console.anthropic.com. It's billed per use to that Console account, separately
-          from a Claude subscription. The key is kept only in this browser on this phone and is sent only to Anthropic.</p>
+          from a Claude subscription. The key is kept only in this browser on this phone and is sent only to Anthropic.
+          Coaching sends your profile, this brew with its tasting notes, your last 6 brews and the coffee's details to
+          Anthropic. Nothing else leaves the phone unless you download or share it.</p>
         <label>Your brewer profile (gear, usual recipe, preferences)
-          <textarea id="profile" rows="5" placeholder="e.g. Hario V60 02, 1Zpresso K-Ultra, light roasts, 20 g : 300 g at 93 °C…"></textarea></label>
+          <textarea id="profile" rows="5" maxlength="2000" placeholder="e.g. Hario V60 02, 1Zpresso K-Ultra, light roasts, 20 g : 300 g at 93 °C…"></textarea></label>
         <label class="check"><input type="checkbox" id="speakCues" checked> Say the coach's cues out loud during the brew</label>
       </div>
     </details>

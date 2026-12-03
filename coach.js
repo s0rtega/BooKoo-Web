@@ -1,6 +1,7 @@
 // The coach: sends one finished brew (plus your profile and recent brews) to Claude
 // and gets back feedback, one change, and the next recipe.
 // The API key is the user's own, typed into the app and kept only in this browser.
+import { sensoryWords } from "./brewlog.js";
 
 export const SDK_URL = "https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.10.0/+esm";
 export const MODEL = "claude-opus-5-5";
@@ -37,7 +38,11 @@ export const SYSTEM = `You are a warm, knowledgeable and honest pour-over coach.
 - Reply in the language of the taste notes (English if there are none). Keep each item short enough to read on a phone at the counter.
 - The recipe plan is comma-separated checkpoints "m:ss=cumulative grams", meaning "be at this weight by this time". The next recipe changes only what your one change says; keep everything else as it was.
 - Cues are spoken aloud while pouring, at the given time: a few words each, one per stage.
-- Pour rate is the scale's grams per second while water is going in. rateWobbleGs is how much it varied within a pour (lower is steadier) and onTargetPct is the share of the pour spent within ±20 % of the brewer's target rate. A steady, gentle rate means even agitation; surges dig into the bed and bypass. pourRateGs in the next recipe is the target rate to aim for (keep the current one unless your one change is about pouring; 0 means no target).`;
+- Pour rate is the scale's grams per second while water is going in. rateWobbleGs is how much it varied within a pour (lower is steadier) and onTargetPct is the share of the pour spent within ±20 % of the brewer's target rate. A steady, gentle rate means even agitation; surges dig into the bed and bypass. pourRateGs in the next recipe is the target rate to aim for (keep the current one unless your one change is about pouring; 0 means no target).
+- The tasting form separates strength (weak ↔ strong: a ratio/dose question) from extraction (sour ↔ bitter, sweetness, dryness: a grind, temperature, time and agitation question). Use that split to pick the right lever: weak and sour points to under-extraction, strong and balanced to too much coffee for the water, bitter and dry to over-extraction or uneven flow. Flavour tags and "as it cooled" are what the brewer noticed; rely on them more than on a guess.
+- Drawdown: totalTime is when the bed went dry (the brewer tapped it) or when the dripper was lifted off; drawdownS is the time from the end of the last pour until then. On a V60 a drawdown of roughly 20–45 s after the final pour is typical; much longer suggests fines clogging the paper, a grind that is too fine or a stall; very short and fast suggests too coarse or channeling. retainedG is water the grounds kept (normally about 2× the dose); drinkG is the coffee in the cup. If these are missing, say the brewer can tap Bed dry and lift the dripper off at the end to get them.
+- changesSinceLastBrew lists what changed from the previous brew. If more than one thing changed, say the result can't be pinned on any one of them.
+- If the brew is part of an experiment (one variable, several values): while values remain unbrewed and the experiment isn't finished, your one change is simply to brew the next value (experiment.nextValue) with everything else the same; don't introduce a new variable. Once all values are brewed, compare the results table (rating, sweetness, strength, balance, drawdown), say which value wins and how confident that is (one brew per value is weak evidence), and build the next recipe on the winner. experimentNotClean means something besides the variable changed: mention it.`;
 
 /** The user message: profile, recent brews, and this brew. Pure, so it can be tested. */
 export function buildCoachMessage({ profile, history, brew }) {
@@ -59,6 +64,10 @@ export function historyEntry(b) {
     dose: b.dose ?? null, rating: t.rating ?? null, notes: t.notes || "", changed: t.changed || "",
     finalG: b.summary?.finalWeightG ?? null, bloom: b.summary?.bloom ?? null, lastPourEnd: b.summary?.lastPourEnd ?? null,
     plan: b.plan || "", coachChange: b.coaching?.oneChange?.change || "",
+    sensory: sensoryWords(t.sensory), tags: t.tags || [],
+    totalTime: b.summary?.totalTime ?? null, drawdownS: b.summary?.drawdownS ?? null, drinkG: b.summary?.drinkG ?? null,
+    retainedG: b.summary?.retainedG ?? null,
+    ...(b.experiment ? { experiment: `${b.experiment.variable} = ${b.experiment.value}` } : {}),
   };
 }
 

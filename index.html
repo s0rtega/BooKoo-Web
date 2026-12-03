@@ -74,6 +74,21 @@
   details > summary { cursor: pointer; font-weight: 600; }
   .err { color: var(--bad); }
   .cue-now { font-size: 18px; font-weight: 600; color: var(--accent); }
+  button.dry { background: var(--weight); border-color: var(--weight); color: #fff; font-weight: 700; font-size: 17px; padding: 12px 22px; }
+  .scales { display: grid; gap: 8px; }
+  .scale { display: grid; gap: 4px; }
+  .scale .name { font-size: 13px; color: var(--muted); }
+  .seg { display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; gap: 3px; }
+  .seg button, .tags button { padding: 8px 2px; font-size: 12px; line-height: 1.15; border-radius: 7px; }
+  .seg button[aria-pressed="true"], .tags button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  .tags { display: flex; flex-wrap: wrap; gap: 4px; }
+  .tags button { padding: 6px 10px; }
+  .warnbox { border: 1px solid var(--warn); border-radius: 9px; padding: 8px 10px; color: var(--ink); font-size: 14px; }
+  .warnbox b { color: var(--warn); }
+  .exp-head { font-weight: 600; }
+  .best td { font-weight: 700; }
+  .exp-table { font-size: 13px; } .exp-table td, .exp-table th { padding: 6px 3px; }
+  select { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); width: 100%; }
 </style>
 </head>
 <body>
@@ -105,6 +120,7 @@
 
   <section class="panel controls">
     <button id="start" class="primary" disabled>Start brew</button>
+    <button id="dry" class="dry hidden" title="Tap when the water has drained and the bed looks dry">Bed dry</button>
     <button id="stop" class="stop hidden">Stop brew</button>
     <button id="tare" disabled>Tare</button>
     <button id="reset" disabled>Reset timer</button>
@@ -132,7 +148,17 @@
     <label>Total water <input type="text" id="ratio" readonly></label>
     <label>Target pour rate (g/s) <input type="number" id="targetRate" step="0.5" min="0" placeholder="none"></label>
     <span class="note" style="align-self:end">Leave empty for no target. 4–6 g/s is a typical gentle V60 pour.</span>
+    <label>Dripper + wet paper (g) <input type="number" id="dripperG" step="0.1" min="0" placeholder="weigh once"></label>
+    <span class="note" style="align-self:end">Weigh the dripper with a rinsed paper once. Then, when you lift the dripper off at the end,
+      the app works out how much coffee you got and how much water the grounds kept.</span>
     <div class="wide note hidden" id="cueList"></div>
+  </section>
+
+  <section class="panel">
+    <details id="expPanel">
+      <summary>Dial-in experiment <span class="note" id="expBadge"></span></summary>
+      <div class="stack" style="margin-top:10px" id="expBody"></div>
+    </details>
   </section>
 
   <section class="panel hidden stack" id="result">
@@ -142,16 +168,21 @@
     <h3 style="margin-top:6px">How did it taste?</h3>
     <div class="rating" id="rating" role="group" aria-label="Rating out of 10"></div>
     <div class="note" style="display:flex;justify-content:space-between"><span>1 · undrinkable</span><span>10 · best ever</span></div>
+    <div class="scales" id="sensory"></div>
+    <div class="scale"><span class="name">Flavours you noticed</span><div class="tags" id="tags"></div></div>
     <label>Taste notes (tap the keyboard's mic to dictate)
       <textarea id="tasteNotes" rows="3" placeholder="Sweet? Sour? Bitter, dry, hollow, muddy? Body, aftertaste…"></textarea></label>
     <div class="grid4">
       <label>Coffee <input type="text" id="tCoffee" placeholder="Ethiopia Guji"></label>
       <label>Grind <input type="text" id="tGrind" placeholder="7.3"></label>
       <label>Water °C <input type="number" id="tTemp" placeholder="93" step="0.5"></label>
+      <label>Drink weight (g) <input type="number" id="tDrink" placeholder="auto" step="0.1"></label>
     </div>
+    <div id="changes" class="hidden"></div>
     <label>Anything you did differently? <input type="text" id="tChanged" placeholder="e.g. bigger bloom, swirled at the end"></label>
     <div class="controls">
       <button id="coachBtn" class="primary">Coach this brew</button>
+      <button id="saveTaste">Save tasting only</button>
       <button id="coachStop" class="hidden">Stop</button>
       <span class="status" id="coachStatus"></span>
     </div>

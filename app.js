@@ -2,14 +2,17 @@ import {
   SERVICE, CHAR_COMMAND, CHAR_DATA, CMD, command, parseNotification, weightPacket,
   parsePlan, parseTime, pacing, fmtTime, toExportJson, toCsv, exportFileName,
 } from "./protocol.js";
-import { analyseBrew, brewSummary, BAND } from "./analysis.js";
+import { analyseBrew, brewSummary, BAND, LIFT_DROP } from "./analysis.js";
 import { coachBrew, historyEntry } from "./coach.js";
+import { SENSORY, FLAVOUR_TAGS, VARIABLES, sensoryWords, parseValues, diffBrews, describeChanges,
+  experimentWarnings, nextValue, experimentRows, resummarise } from "./brewlog.js";
 
 const $ = (id) => document.getElementById(id);
 const HISTORY_KEY = "pourover-coach-history";
 const SETTINGS_KEY = "pourover-coach-settings";
 const KEY_KEY = "pourover-coach-api-key";
 const PROFILE_KEY = "pourover-coach-profile";
+const EXP_KEY = "pourover-coach-experiment";
 const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); return true; } catch { return false; } },
@@ -31,6 +34,10 @@ const state = {
   cues: [],              // [{at:"0:45", say:"…"}] from the last coaching you applied
   lastId: null,          // history id of the last finished brew
   rating: null,
+  sensory: {},           // the tasting form: {strength: -1, sweetness: 4, …}
+  tags: new Set(),       // flavour tags
+  exp: null,             // the current dial-in experiment {id, variable, values, coffee, startedAt, done}
+  expValue: null,        // the experiment value the next brew uses
   dirty: true,
 };
 
@@ -71,7 +78,7 @@ class SimScale {
     this.onBytes = onBytes;
     this.speed = speed;
     this.name = "Demo scale";
-    this.raw = 0; this.offset = 0; this.pourStart = null;
+    this.raw = 0; this.offset = 0; this.pourStart = null; this.base = 0;
     this.timerMs = 0; this.timerRunning = false; this.smoothing = false;
     this.lastRaw = 0; this.flow = 0;
     this.prevNow = performance.now();
@@ -95,7 +102,9 @@ class SimScale {
     if (this.pourStart !== null) {
       const t = ((now - this.pourStart) / 1000) * this.speed;
       // a human hand isn't a pump: wobble the pour rate a little (still never pours backwards)
-      this.raw = this.rawAt(t + 0.35 * Math.sin(t * 2.1)) + (Math.random() - 0.5) * 0.05;
+      this.raw = this.base + this.rawAt(t + 0.35 * Math.sin(t * 2.1)) + (Math.random() - 0.5) * 0.05;
+      // 30 s after the last pour the barista lifts off a 110 g dripper with 20 g of coffee holding 42 g of water
+      if (t > SimScale.POURS.at(-1)[1] + 30) this.raw -= 172;
     }
     const inst = dt > 0 ? (this.raw - this.lastRaw) / dt : 0;
     this.flow = this.flow * 0.6 + inst * 0.4;
@@ -111,8 +120,10 @@ class SimScale {
     if (cmd === CMD.timerReset || cmd === CMD.tareAndStart) this.timerMs = 0;
     if (cmd === CMD.flowSmoothing) this.smoothing = d1 === 1;
     // after a tare the demo barista starts pouring 2 s later
-    if ((cmd === CMD.tare || cmd === CMD.tareAndStart) && this.pourStart === null) {
-      setTimeout(() => { this.pourStart = performance.now(); }, 2000 / this.speed);
+    if (cmd === CMD.tare || cmd === CMD.tareAndStart) {
+      this.base = this.raw; this.pourStart = null;
+      clearTimeout(this.startTimer);
+      this.startTimer = setTimeout(() => { this.pourStart = performance.now(); }, 2000 / this.speed);
     }
     return Promise.resolve();
   }
@@ -146,8 +157,20 @@ function onWeight(p) {
     state.rec.points.push({ t, g: L.grams, flow: L.flow, ms: p.ms });
     if (t > MAX_BREW_S) stopBrew();
     speakDueCues(t);
+    if (state.rec) checkLift(t);
   }
   state.dirty = true;
+}
+
+// Lifting the dripper off at the end makes the weight fall a lot and stay down: stop the brew by itself.
+// Only near the end (plan done, or Bed dry tapped), so lifting the dripper to swirl mid-brew doesn't stop it.
+function checkLift(t) {
+  const rec = state.rec, g = state.live.grams;
+  rec.maxG = Math.max(rec.maxG || 0, g);
+  const nearEnd = rec.dryAt != null || !state.plan.length || t >= state.plan.at(-1).t - 5;
+  if (rec.maxG < LIFT_DROP + 5 || !nearEnd || g >= rec.maxG - LIFT_DROP) { rec.liftSeen = null; return; }
+  rec.liftSeen ??= t;
+  if (t - rec.liftSeen >= 3) stopBrew();
 }
 
 function onAutoEvent(p) {
@@ -186,7 +209,11 @@ function beginRecording(fromWater) {
     startedAt: new Date().toISOString(), t0: performance.now(), speed: state.link?.speed || 1,
     points: [], events: [], name: $("name").value.trim(), dose: Number($("dose").value) || null,
     planText: $("plan").value.trim(), scale: state.link?.name || "", targetRate: state.targetRate,
+    dripperG: Number($("dripperG").value) > 0 ? Number($("dripperG").value) : null, dryAt: null,
+    experiment: state.exp && !state.exp.done && state.expValue != null
+      ? { id: state.exp.id, variable: state.exp.variable, value: state.expValue } : null,
   };
+  $("dry").textContent = "Bed dry";
   setStatus(`Recording on ${state.link?.name || "scale"}`);
 }
 
@@ -203,9 +230,19 @@ function stopBrew() {
   state.lastId = addHistory(rec).id;
   showResult(rec);
   resetTaste();
+  if (state.exp && !state.exp.done) { state.expValue = nextValue(state.exp, loadHistory()); saveExperiment(); applyExpValue(); renderExperiment(); }
+}
+
+function markDry() {
+  const rec = state.rec;
+  if (!rec) return;
+  rec.dryAt = (performance.now() - rec.t0) / 1000 * rec.speed;
+  $("dry").textContent = `Dry at ${fmtTime(rec.dryAt).slice(0, -2)} ✓`;
+  setStatus("Now lift the dripper off: the brew stops by itself.");
 }
 
 function toggleBrewButtons(brewing) {
+  $("dry").classList.toggle("hidden", !brewing);
   $("start").classList.toggle("hidden", brewing);
   $("stop").classList.toggle("hidden", !brewing);
 }
@@ -242,11 +279,20 @@ export function summarise(rec, plan = parsePlan(rec.planText)) {
   };
 }
 
+const analyseOpts = (rec) => ({ dose: rec.dose, planText: rec.planText, targetRate: rec.targetRate,
+  dryAt: rec.dryAt, dripperG: rec.dripperG });
+
 function showResult(rec) {
   const s = summarise(rec);
+  const a = analyseBrew(rec.points, analyseOpts(rec));
   const row = (k, v) => `<tr><th>${k}</th><td>${v}</td></tr>`;
   let html = "<table>";
-  html += row("Water", `${s.total.toFixed(1)} g${s.ratio ? ` (1:${s.ratio.toFixed(1)})` : ""}`);
+  if (a?.totalTime != null) html += row("Total time", `${fmtTime(a.totalTime).slice(0, -2)} <span class="note">(${a.endSource === "tapped" ? "Bed dry tap" : "dripper lifted"})</span>`);
+  if (a?.drawdown != null) html += row("Drawdown after last pour", `${Math.round(a.drawdown)} s`);
+  if (a?.drink != null) html += row("Drink", `${a.drink.toFixed(0)} g${a.retained != null ? ` · grounds kept ${a.retained.toFixed(0)} g${rec.dose ? ` (${(a.retained / rec.dose).toFixed(1)}× dose)` : ""}` : ""}`);
+  else if (a?.lift && !rec.dripperG) html += row("Drink", `<span class="note">Set “Dripper + wet paper” to get this from the lift.</span>`);
+  const water = a?.final ?? s.total;
+  html += row("Water", `${water.toFixed(1)} g${rec.dose ? ` (1:${(water / rec.dose).toFixed(1)})` : ""}`);
   html += row("Recorded", fmtTime(s.end));
   if (s.pouringEnds !== null) html += row("Last pour ended", fmtTime(s.pouringEnds));
   html += row("Pours found", s.pours);
@@ -258,7 +304,6 @@ function showResult(rec) {
     html += row(`At ${fmtTime(cp.t).slice(0, -2)}`, `${cp.actual.toFixed(0)} g of ${cp.g} <span class="${cls(d)}">(${d >= 0 ? "+" : ""}${d.toFixed(0)})</span>`);
   }
   html += "</table>";
-  const a = analyseBrew(rec.points, { dose: rec.dose, planText: rec.planText, targetRate: rec.targetRate });
   if (a?.pours.length) {
     const tgt = rec.targetRate;
     html += `<table style="margin-top:10px"><thead><tr><th>Pour</th><th>When</th><th>Added</th><th>Avg rate</th><th>Wobble</th>${tgt ? "<th>On target</th>" : ""}</tr></thead><tbody>${
@@ -290,7 +335,10 @@ function addHistory(rec) {
   const entry = toExportJson(rec);
   entry.id = rec.startedAt;
   entry.targetRate = rec.targetRate ?? null;
-  entry.summary = brewSummary(analyseBrew(rec.points, { dose: rec.dose, planText: rec.planText, targetRate: rec.targetRate }));
+  entry.dryAt = rec.dryAt ?? null;
+  entry.dripperG = rec.dripperG ?? null;
+  entry.experiment = rec.experiment || null;
+  entry.summary = brewSummary(analyseBrew(rec.points, analyseOpts(rec)));
   h.unshift(entry);
   saveHistory(h);
   renderHistory();
@@ -359,8 +407,11 @@ function renderPace(t) {
   const cue = state.cueShown && performance.now() - state.cueShown.at < 8000
     ? `<div class="cue-now" style="flex-basis:100%">${escapeHtml(state.cueShown.say)}</div>` : "";
   const p = pacing(state.plan, t, state.live.grams);
-  if (!p.next) {
-    el.innerHTML = `<span class="big">Plan done</span><span>${state.live.grams.toFixed(0)} g of ${p.target} g · let it draw down, then Stop.</span>${cue}`;
+  if (!p.next || state.rec.dryAt != null) {
+    const r = state.rec;
+    el.innerHTML = `<span class="big">${r.dryAt == null ? "Plan done" : "Bed dry"}</span><span>${state.live.grams.toFixed(0)} g of ${Math.round(p.target)} g · ${
+      r.dryAt == null ? "tap <b>Bed dry</b> when the water has drained, then lift the dripper off."
+        : `dry at ${fmtTime(r.dryAt).slice(0, -2)} · lift the dripper off to finish.`}</span>${cue}`;
     return;
   }
   const d = p.diff;
@@ -525,7 +576,7 @@ function saveSettings() {
   $("ratio").value = last ? `${last.g} g${dose ? ` · 1:${(last.g / dose).toFixed(1)}` : ""}` : "";
   store.set(SETTINGS_KEY, JSON.stringify({ plan: $("plan").value, dose: $("dose").value,
     name: $("name").value, autostart: $("autostart").checked, cues: state.cues, speakCues: $("speakCues").checked,
-    targetRate: $("targetRate").value }));
+    targetRate: $("targetRate").value, dripperG: $("dripperG").value }));
   renderCueList();
   state.dirty = true;
 }
@@ -540,6 +591,7 @@ function loadSettings() {
       $("autostart").checked = s.autostart !== false;
       if (Array.isArray(s.cues)) state.cues = s.cues;
       if (s.targetRate) $("targetRate").value = s.targetRate;
+      if (s.dripperG) $("dripperG").value = s.dripperG;
       $("speakCues").checked = s.speakCues !== false;
     }
   } catch { /* defaults */ }
@@ -615,13 +667,192 @@ function initCoach() {
   }
   $("coachBtn").onclick = runCoach;
   $("coachStop").onclick = () => coachCtl?.abort();
+  $("saveTaste").onclick = () => {
+    const st = $("coachStatus"); st.classList.remove("err");
+    if (!saveTaste()) { st.textContent = "This brew isn't in the history any more."; st.classList.add("err"); return; }
+    st.textContent = "Tasting saved.";
+  };
+  buildTastingForm();
+  for (const id of ["tCoffee", "tGrind", "tTemp"]) $(id).addEventListener("input", renderChanges);
   renderCueList();
+}
+
+// ------------------------------------------------------------------ tasting form
+function buildTastingForm() {
+  $("sensory").innerHTML = SENSORY.map((sc) => `<div class="scale"><span class="name">${sc.label}</span>
+    <div class="seg" data-key="${sc.key}">${sc.values.map((v, i) =>
+      `<button type="button" data-v="${v}" aria-pressed="false">${sc.words[i]}</button>`).join("")}</div></div>`).join("");
+  $("sensory").onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    const key = b.parentElement.dataset.key, v = Number(b.dataset.v);
+    if (state.sensory[key] === v) delete state.sensory[key]; else state.sensory[key] = v; // tap again to clear
+    paintTasting();
+  };
+  $("tags").innerHTML = FLAVOUR_TAGS.map((t) => `<button type="button" aria-pressed="false">${t}</button>`).join("");
+  $("tags").onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    const t = b.textContent;
+    if (state.tags.has(t)) state.tags.delete(t); else state.tags.add(t);
+    paintTasting();
+  };
+}
+
+function paintTasting() {
+  for (const seg of $("sensory").querySelectorAll(".seg")) {
+    for (const b of seg.children) b.setAttribute("aria-pressed", String(state.sensory[seg.dataset.key] === Number(b.dataset.v)));
+  }
+  for (const b of $("tags").children) b.setAttribute("aria-pressed", String(state.tags.has(b.textContent)));
+}
+
+function readTaste() {
+  return { rating: state.rating, notes: $("tasteNotes").value.trim(), coffee: $("tCoffee").value.trim(),
+    grind: $("tGrind").value.trim(), waterC: Number($("tTemp").value) || null, changed: $("tChanged").value.trim(),
+    sensory: { ...state.sensory }, tags: [...state.tags], drinkG: Number($("tDrink").value) > 0 ? Number($("tDrink").value) : null };
+}
+
+/** Store the tasting with the brew (and recompute the summary if the drink weight was typed in). */
+function saveTaste() {
+  const entry = loadHistory().find((b) => (b.id || b.date) === state.lastId);
+  if (!entry) return null;
+  const taste = readTaste();
+  const patch = { taste };
+  if (taste.drinkG !== (entry.summary?.drinkG ?? null)) patch.summary = resummarise({ ...entry, taste });
+  const b = updateHistory(state.lastId, patch);
+  if (state.exp && !state.exp.done) { state.expValue = nextValue(state.exp, loadHistory()); renderExperiment(); }
+  return b;
+}
+
+/** The brew being tasted, as it would be stored, for comparing with earlier brews. */
+function currentForDiff(entry) {
+  return { ...entry, taste: readTaste() };
+}
+
+function previousBrew(entry, sameExperiment) {
+  const h = loadHistory().filter((b) => b.id !== entry.id && b.date < entry.date);
+  return sameExperiment && entry.experiment
+    ? h.find((b) => b.experiment?.id === entry.experiment.id)
+    : h.find((b) => b.taste);
+}
+
+/** "What changed since the last brew", with a warning when more than one thing moved. */
+function brewChanges(entry) {
+  const cur = currentForDiff(entry);
+  const changes = diffBrews(previousBrew(entry, false), cur).filter((c) => c.key !== "coffee");
+  const exp = entry.experiment && state.exp?.id === entry.experiment.id ? state.exp : null;
+  const expWarn = exp ? experimentWarnings(exp, previousBrew(entry, true), cur) : [];
+  return { changes, expWarn, exp };
+}
+
+function renderChanges() {
+  const el = $("changes");
+  const entry = loadHistory().find((b) => (b.id || b.date) === state.lastId);
+  if (!entry) { el.classList.add("hidden"); return; }
+  const { changes, expWarn, exp } = brewChanges(entry);
+  let html = "";
+  if (exp) html += `<div class="note">Experiment brew: ${escapeHtml(VARIABLES[exp.variable]?.label || exp.variable)} = <b>${escapeHtml(entry.experiment.value)}</b></div>`;
+  if (expWarn.length) html += `<div class="warnbox"><b>Not a clean comparison.</b> In this experiment only ${escapeHtml((VARIABLES[exp.variable]?.label || "").toLowerCase())} should change, but ${escapeHtml(describeChanges(expWarn))} changed too.</div>`;
+  else if (!exp && changes.length > 1) html += `<div class="warnbox"><b>${changes.length} things changed since your last brew</b> (${escapeHtml(describeChanges(changes))}). If the cup changed, you can't tell which one did it: change one thing at a time.</div>`;
+  else if (!exp && changes.length === 1) html += `<div class="note">Changed since last brew: ${escapeHtml(describeChanges(changes))}</div>`;
+  el.innerHTML = html;
+  el.classList.toggle("hidden", !html);
+}
+
+// ------------------------------------------------------------------ dial-in experiments
+function loadExperiment() {
+  try { state.exp = JSON.parse(store.get(EXP_KEY)) || null; } catch { state.exp = null; }
+  if (state.exp && !state.exp.done) state.expValue = state.exp.selected ?? nextValue(state.exp, loadHistory());
+}
+function saveExperiment() {
+  if (state.exp) state.exp.selected = state.expValue;
+  if (state.exp) store.set(EXP_KEY, JSON.stringify(state.exp)); else store.del(EXP_KEY);
+}
+
+/** Put the chosen value into the recipe where the app controls it (dose, target rate). */
+function applyExpValue() {
+  const exp = state.exp, v = state.expValue;
+  if (!exp || exp.done || v == null) return;
+  if (exp.variable === "dose" && Number(v) > 0) $("dose").value = Number(v);
+  if (exp.variable === "pourRate" && Number(v) > 0) $("targetRate").value = Number(v);
+  saveSettings();
+}
+
+function expHint(exp, v) {
+  const e = escapeHtml(v);
+  return {
+    grind: `Set the grinder to <b>${e}</b>.`, waterC: `Set the kettle to <b>${e} °C</b>.`,
+    dose: `Dose set to <b>${e} g</b>.`, pourRate: `Target pour rate set to <b>${e} g/s</b>.`,
+    bloom: `Pour <b>${e} g</b> in the bloom (change the plan's first checkpoint to match).`, other: `This brew: <b>${e}</b>.`,
+  }[exp.variable] || "";
+}
+
+function renderExperiment() {
+  const body = $("expBody"), exp = state.exp, e = escapeHtml;
+  if (!exp) {
+    $("expBadge").textContent = "";
+    body.innerHTML = `<p class="note" style="margin:0">Find the best setting the way competitors do: keep the recipe fixed, change <b>one</b> thing
+      in small steps over 3–4 brews, rate each cup, and compare. Brews of the same coffee on the same day or two compare best.</p>
+      <div class="grid4">
+        <label>What to change <select id="expVar">${Object.entries(VARIABLES).map(([k, v]) => `<option value="${k}">${v.label}${v.unit ? ` (${v.unit})` : ""}</option>`).join("")}</select></label>
+        <label>Values to try <input type="text" id="expValues" placeholder="${VARIABLES.grind.example}"></label>
+        <label>Coffee <input type="text" id="expCoffee" value="${e($("name").value.trim())}" placeholder="Ethiopia Guji"></label>
+      </div>
+      <p class="note" style="margin:0">Grind steps of 3–5 clicks (0.3–0.5 on the K-Ultra) or 2 °C are big enough to taste and small enough to learn from.</p>
+      <div class="controls"><button id="expStart" class="primary">Start experiment</button><span class="status" id="expMsg"></span></div>`;
+    $("expVar").onchange = () => { $("expValues").placeholder = VARIABLES[$("expVar").value].example; };
+    $("expStart").onclick = () => {
+      const values = parseValues($("expValues").value);
+      if (values.length < 2) { $("expMsg").textContent = "Enter at least two values, separated by commas."; return; }
+      state.exp = { id: new Date().toISOString(), variable: $("expVar").value, values, coffee: $("expCoffee").value.trim(), startedAt: new Date().toISOString(), done: false };
+      state.expValue = values[0];
+      if (state.exp.coffee && !$("name").value.trim()) { $("name").value = state.exp.coffee; }
+      saveExperiment(); applyExpValue(); renderExperiment();
+    };
+    return;
+  }
+  const v = VARIABLES[exp.variable] || VARIABLES.other;
+  const h = loadHistory();
+  const rows = experimentRows(exp, h);
+  const brewed = rows.filter((r) => r.brews).length;
+  const rated = rows.filter((r) => r.rating != null);
+  const best = rated.length >= 2 ? rated.reduce((a, b) => (b.rating > a.rating ? b : a)) : null;
+  $("expBadge").textContent = exp.done ? "· finished" : `· ${v.label.toLowerCase()} ${brewed}/${exp.values.length} brewed`;
+  const fmt = (x, d = 1) => (x == null ? "–" : Number(x).toFixed(d));
+  const sw = (key, x) => { if (x == null) return "–"; const sc = SENSORY.find((q) => q.key === key); const i = sc.values.indexOf(Math.round(x)); return i >= 0 ? sc.words[i] : fmt(x); };
+  body.innerHTML = `<div class="exp-head">${e(v.label)}${v.unit ? ` (${v.unit})` : ""}: ${exp.values.map(e).join(" · ")}${exp.coffee ? ` <span class="note">· ${e(exp.coffee)}</span>` : ""}</div>
+    ${exp.done ? "" : `<div class="scale"><span class="name">Next brew uses</span><div class="seg" id="expVals">${exp.values.map((x) =>
+      `<button type="button" aria-pressed="${x === state.expValue}">${e(x)}</button>`).join("")}</div></div>
+      <div class="note">${expHint(exp, state.expValue)} Keep everything else the same as the last brew.</div>`}
+    <div style="overflow-x:auto"><table class="exp-table"><thead><tr><th>${e(v.label)}</th><th>Brews</th><th>Rating</th><th>Sweet</th><th>Strength</th><th>Balance</th><th>Drawdown</th></tr></thead><tbody>${
+      rows.map((r) => `<tr class="${best && r === best ? "best" : ""}"><td>${e(r.value)}</td><td>${r.brews}</td><td>${fmt(r.rating)}</td>
+        <td>${fmt(r.sweetness)}</td><td>${sw("strength", r.strength)}</td><td>${sw("balance", r.balance)}</td><td>${r.drawdownS == null ? "–" : `${Math.round(r.drawdownS)} s`}</td></tr>`).join("")}</tbody></table></div>
+    ${best ? `<p style="margin:0">Best so far: <b>${e(best.value)}</b> (rated ${fmt(best.rating)}).${rated.length < exp.values.length ? "" : " Repeat the best and the runner-up once more before you settle on it: one brew each can be luck."}</p>` : ""}
+    <div class="controls">${exp.done ? `<button id="expNew" class="primary">New experiment</button>`
+      : `<button id="expDone">Finish experiment</button>`}<button id="expDiscard">Discard</button></div>`;
+  $("expVals")?.addEventListener("click", (ev) => {
+    const b = ev.target.closest("button"); if (!b) return;
+    state.expValue = b.textContent; saveExperiment(); applyExpValue(); renderExperiment();
+  });
+  if ($("expDone")) $("expDone").onclick = () => { exp.done = true; saveExperiment(); renderExperiment(); };
+  if ($("expNew")) $("expNew").onclick = () => { state.exp = null; state.expValue = null; saveExperiment(); renderExperiment(); };
+  $("expDiscard").onclick = () => { if (confirm("Forget this experiment? The brews stay in your history.")) { state.exp = null; state.expValue = null; saveExperiment(); renderExperiment(); } };
+}
+
+/** What the coach needs to know about a running experiment. */
+function experimentForCoach(entry) {
+  const exp = state.exp;
+  if (!exp || !entry.experiment || entry.experiment.id !== exp.id) return null;
+  const rows = experimentRows(exp, loadHistory());
+  return { variable: VARIABLES[exp.variable]?.label || exp.variable, values: exp.values, thisBrew: entry.experiment.value,
+    allValuesBrewed: rows.every((r) => r.brews > 0), finished: !!exp.done, nextValue: exp.done ? null : nextValue(exp, loadHistory()), results: rows };
 }
 
 function resetTaste() {
   state.rating = null;
+  state.sensory = {}; state.tags = new Set(); paintTasting();
   for (const x of $("rating").children) x.setAttribute("aria-pressed", "false");
   $("tasteNotes").value = ""; $("tChanged").value = "";
+  const cur = loadHistory().find((b) => (b.id || b.date) === state.lastId);
+  $("tDrink").value = cur?.summary?.drinkG ?? "";
   $("coachOut").classList.add("hidden"); $("coachOut").innerHTML = ""; $("coachStatus").textContent = "";
   // carry over what usually stays the same, preferring the recipe the coach last suggested
   const prev = loadHistory().find((b) => b.id !== state.lastId && b.taste);
@@ -629,6 +860,11 @@ function resetTaste() {
   $("tCoffee").value = $("name").value.trim() || prev?.taste?.coffee || "";
   $("tGrind").value = next?.grind || prev?.taste?.grind || "";
   $("tTemp").value = next?.waterC || prev?.taste?.waterC || "";
+  // an experiment brew: the value under test goes straight into the form
+  const x = cur?.experiment;
+  if (x?.variable === "grind") $("tGrind").value = x.value;
+  if (x?.variable === "waterC" && Number(x.value)) $("tTemp").value = Number(x.value);
+  renderChanges();
 }
 
 async function runCoach() {
@@ -637,14 +873,16 @@ async function runCoach() {
   st.classList.remove("err");
   if (!apiKey) { st.textContent = "Add your Claude API key in Coach settings first."; st.classList.add("err"); $("coachSettings").open = true; $("coachSettings").scrollIntoView(); return; }
   if (!state.rating) { st.textContent = "Rate the cup first."; st.classList.add("err"); return; }
-  const all = loadHistory();
-  const entry = all.find((b) => (b.id || b.date) === state.lastId);
+  const { changes, expWarn } = (() => { const e0 = loadHistory().find((b) => (b.id || b.date) === state.lastId); return e0 ? brewChanges(e0) : {}; })();
+  const entry = saveTaste();
   if (!entry) { st.textContent = "This brew isn't in the history any more."; st.classList.add("err"); return; }
-  const taste = { rating: state.rating, notes: $("tasteNotes").value.trim(), coffee: $("tCoffee").value.trim(),
-    grind: $("tGrind").value.trim(), waterC: Number($("tTemp").value) || null, changed: $("tChanged").value.trim() };
-  updateHistory(state.lastId, { taste });
-  const history = all.filter((b) => b !== entry && (b.taste || b.coaching)).slice(0, 6).map(historyEntry);
-  const brew = { ...taste, dose: entry.dose, scale: entry.summary };
+  const all = loadHistory();
+  const taste = entry.taste;
+  const history = all.filter((b) => b.id !== entry.id && (b.taste || b.coaching)).slice(0, 6).map(historyEntry);
+  const brew = { ...taste, sensory: sensoryWords(taste.sensory), dose: entry.dose, scale: entry.summary,
+    changesSinceLastBrew: describeChanges(changes || []) || "nothing recorded",
+    ...(expWarn?.length ? { experimentNotClean: describeChanges(expWarn) } : {}),
+    experiment: experimentForCoach(entry) };
   coachCtl = new AbortController();
   $("coachBtn").disabled = true; $("coachStop").classList.remove("hidden");
   st.textContent = "Coaching… this usually takes under a minute.";
@@ -719,10 +957,11 @@ $("demo").onclick = () => {
 $("disconnect").onclick = () => state.link?.disconnect();
 $("start").onclick = startBrew;
 $("stop").onclick = stopBrew;
+$("dry").onclick = markDry;
 $("tare").onclick = () => send(CMD.tare);
 $("reset").onclick = () => send(CMD.timerReset);
 $("smoothing").onchange = (e) => send(CMD.flowSmoothing, e.target.checked ? 1 : 0);
-for (const id of ["plan", "dose", "name", "autostart", "targetRate"]) $(id).addEventListener("change", saveSettings);
+for (const id of ["plan", "dose", "name", "autostart", "targetRate", "dripperG"]) $(id).addEventListener("change", saveSettings);
 $("dlJson").onclick = () => {
   if (!state.last) return;
   const stored = loadHistory().find((b) => (b.id || b.date) === state.lastId);
@@ -739,6 +978,8 @@ $("history").onclick = (e) => {
 
 if (!("bluetooth" in navigator)) { $("unsupported").classList.remove("hidden"); $("connect").disabled = true; }
 loadSettings();
+loadExperiment();
 initCoach();
+renderExperiment();
 renderHistory();
 requestAnimationFrame(render);

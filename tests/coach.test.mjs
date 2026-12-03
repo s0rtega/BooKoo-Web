@@ -72,3 +72,25 @@ test("coach message carries profile, history and this brew", () => {
 test("errors without the SDK fall back to the message", () => {
   assert.equal(explainError(null, new Error("boom")), "boom");
 });
+
+test("steady pours show low wobble and full time on target; surging pours don't", () => {
+  // steady: 5 g/s throughout the second pour
+  const steady = analyseBrew(brew(), { dose: 20, planText: PLAN, targetRate: 5 });
+  const p2 = steady.pours[1];
+  assert.ok(p2.sd < 0.6, `steady wobble ${p2.sd}`);
+  assert.ok(p2.inBand > 0.8, `steady on target ${p2.inBand}`);
+  // surging: the same 75 g poured as 10 g/s bursts with pauses
+  const pts = [];
+  for (let i = 0; i <= 120 * 5; i++) {
+    const t = i / 5;
+    let g = t < 10 ? t * 4.5 : 45;
+    if (t >= 45) { const k = Math.min(t - 45, 15); g = 45 + Math.min(75, 10 * (Math.floor(k / 3) * 1.5 + Math.min(k % 3, 1.5))); }
+    pts.push({ t, g });
+  }
+  const surge = analyseBrew(pts, { targetRate: 5 }).pours[1];
+  assert.ok(surge.sd > 2, `surging wobble ${surge.sd}`);
+  assert.ok(surge.inBand < 0.5, `surging on target ${surge.inBand}`);
+  const s = brewSummary(steady);
+  assert.equal(s.targetRateGs, 5);
+  assert.ok("rateWobbleGs" in s.pours[0] && "onTargetPct" in s.pours[0]);
+});

@@ -5,6 +5,7 @@ import { parsePlan, fmtTime } from "./protocol.js";
 const POUR_FLOW = 0.8;   // g/s that counts as pouring
 const MERGE_GAP = 3;     // pauses shorter than this stay inside one pour
 const MIN_POUR = 3;      // ignore blips smaller than this (grams)
+export const BAND = 0.2; // a pour rate within ±20 % of the target counts as on target
 
 const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
 const mmss = (s) => (s == null ? null : fmtTime(s).slice(0, -2));
@@ -14,7 +15,7 @@ const mmss = (s) => (s == null ? null : fmtTime(s).slice(0, -2));
  * Returns pours, bloom, final weight and, if a plan is given, each checkpoint
  * ("be at g grams by t") against what happened.
  */
-export function analyseBrew(points, { dose = null, planText = "" } = {}) {
+export function analyseBrew(points, { dose = null, planText = "", targetRate = null } = {}) {
   let pts = points.filter((p) => Number.isFinite(p.t) && Number.isFinite(p.g)).map((p) => ({ t: p.t, g: p.g }))
     .sort((a, b) => a.t - b.t);
   pts = pts.filter((p, i) => i === 0 || p.t > pts[i - 1].t);
@@ -33,6 +34,14 @@ export function analyseBrew(points, { dose = null, planText = "" } = {}) {
     const dt = pts[j1].t - pts[j0].t;
     pts[i].f = dt > 0 ? Math.max(0, (pts[j1].g - pts[j0].g) / dt) : 0;
   }
+  // a finer rate (±0.5 s) for steadiness: the ±1 s one above finds pours well but hides short surges
+  let k0 = 0, k1 = 0;
+  for (let i = 0; i < pts.length; i++) {
+    while (pts[k0].t < pts[i].t - 0.5) k0++;
+    while (k1 + 1 < pts.length && pts[k1 + 1].t <= pts[i].t + 0.5) k1++;
+    const dt = pts[k1].t - pts[k0].t;
+    pts[i].ff = dt > 0 ? Math.max(0, (pts[k1].g - pts[k0].g) / dt) : 0;
+  }
   const segs = [];
   pts.forEach((p, i) => {
     if (p.f < POUR_FLOW) return;
@@ -50,8 +59,13 @@ export function analyseBrew(points, { dose = null, planText = "" } = {}) {
     const start = (seg.find((p) => p.g > startG + 0.5) || pts[a]).t;
     const end = (seg.find((p) => p.g >= endG - 0.5) || pts[b]).t;
     const dur = Math.max(end - start, 0.1);
+    // steadiness: how much the rate wobbled while pouring (standard deviation, g/s)
+    const inPour = pts.filter((p) => p.t >= start + 0.5 && p.t <= end - 0.5).map((p) => p.ff);
+    const mean = inPour.reduce((x, y) => x + y, 0) / (inPour.length || 1);
+    const sd = Math.sqrt(inPour.reduce((x, y) => x + (y - mean) ** 2, 0) / (inPour.length || 1));
+    const inBand = targetRate ? inPour.filter((f) => Math.abs(f - targetRate) <= targetRate * BAND).length / (inPour.length || 1) : null;
     pours.push({ n: pours.length + 1, start, end, added: endG - startG, endG,
-      rate: (endG - startG) / dur, peak: Math.max(...pts.slice(a, b + 1).map((p) => p.f)) });
+      rate: (endG - startG) / dur, peak: Math.max(...pts.slice(a, b + 1).map((p) => p.f)), sd, inBand });
   }
   const tail = pts.filter((p) => p.t >= pts.at(-1).t - 10).map((p) => p.g).sort((x, y) => x - y);
   const final = tail[Math.floor(tail.length / 2)];
@@ -69,7 +83,7 @@ export function analyseBrew(points, { dose = null, planText = "" } = {}) {
   };
   const plan = parsePlan(planText);
   return {
-    pts, pours, final, dose, planText,
+    pts, pours, final, dose, planText, targetRate,
     clockOffset: t0,
     recorded: pts.at(-1).t,
     ratio: dose ? final / dose : null,
@@ -92,9 +106,11 @@ export function brewSummary(a) {
     ratio: a.ratio ? `1:${a.ratio.toFixed(1)}` : null,
     bloom: a.bloom && { grams: r1(a.bloom.grams), ratioToDose: a.bloom.ratio && Math.round(a.bloom.ratio * 100) / 100, restS: r1(a.bloom.rest) },
     lastPourEnd: mmss(a.lastPourEnd),
+    targetRateGs: a.targetRate || null,
     recordedS: r1(a.recorded),
     pours: a.pours.map((p) => ({ n: p.n, start: mmss(p.start), end: mmss(p.end), addedG: r1(p.added),
-      endWeightG: r1(p.endG), avgRateGs: r1(p.rate), peakRateGs: r1(p.peak) })),
+      endWeightG: r1(p.endG), avgRateGs: r1(p.rate), peakRateGs: r1(p.peak), rateWobbleGs: r1(p.sd),
+      ...(p.inBand == null ? {} : { onTargetPct: Math.round(p.inBand * 100) }) })),
     plan: a.planText || "",
     checkpoints: a.checkpoints.map((c) => ({ time: mmss(c.t), targetG: c.g, actualG: r1(c.actual),
       reachedAt: mmss(c.reached), marginS: r1(c.margin) })),

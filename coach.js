@@ -20,8 +20,8 @@ export const COACH_SCHEMA = {
     oneChange: { type: "object", additionalProperties: false, required: ["change", "why", "notice"],
       properties: { change: str, why: str, notice: str } },
     secondary: str,
-    nextRecipe: { type: "object", additionalProperties: false, required: ["plan", "doseG", "grind", "waterC", "notes"],
-      properties: { plan: str, doseG: { type: "number" }, grind: str, waterC: { type: "number" }, notes: str } },
+    nextRecipe: { type: "object", additionalProperties: false, required: ["plan", "doseG", "grind", "waterC", "pourRateGs", "notes"],
+      properties: { plan: str, doseG: { type: "number" }, grind: str, waterC: { type: "number" }, pourRateGs: { type: "number" }, notes: str } },
     cues: { type: "array", items: { type: "object", additionalProperties: false, required: ["at", "say"],
       properties: { at: str, say: str } } },
     filmNext: str,
@@ -36,7 +36,8 @@ export const SYSTEM = `You are a warm, knowledgeable and honest pour-over coach.
 - The scale weighs water poured, not water drained: you cannot see the drawdown, stalls or where the stream landed, so don't claim to. Suggest what to film if that would settle a question.
 - Reply in the language of the taste notes (English if there are none). Keep each item short enough to read on a phone at the counter.
 - The recipe plan is comma-separated checkpoints "m:ss=cumulative grams", meaning "be at this weight by this time". The next recipe changes only what your one change says; keep everything else as it was.
-- Cues are spoken aloud while pouring, at the given time: a few words each, one per stage.`;
+- Cues are spoken aloud while pouring, at the given time: a few words each, one per stage.
+- Pour rate is the scale's grams per second while water is going in. rateWobbleGs is how much it varied within a pour (lower is steadier) and onTargetPct is the share of the pour spent within ±20 % of the brewer's target rate. A steady, gentle rate means even agitation; surges dig into the bed and bypass. pourRateGs in the next recipe is the target rate to aim for (keep the current one unless your one change is about pouring; 0 means no target).`;
 
 /** The user message: profile, recent brews, and this brew. Pure, so it can be tested. */
 export function buildCoachMessage({ profile, history, brew }) {

@@ -35,7 +35,12 @@
   .pace .big { font-size: 22px; font-weight: 700; }
   .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
   .controls { display: flex; flex-wrap: wrap; gap: 8px; }
-  canvas { width: 100%; height: 320px; display: block; }
+  canvas { width: 100%; height: 300px; display: block; }
+  #flowChart { height: 170px; margin-top: 10px; }
+  .chart-title { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin: 12px 0 0; }
+  #flow.ok, #flow.warn, #flow.bad { transition: color .2s; }
+  #flow.ok { color: var(--ok); } #flow.warn { color: var(--warn); } #flow.bad { color: var(--bad); }
+  .rate-msg { font-size: 20px; font-weight: 700; }
   label { display: grid; gap: 3px; font-size: 13px; color: var(--muted); }
   input[type=text], input[type=number] { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
                     background: var(--bg); color: var(--ink); width: 100%; }
@@ -110,8 +115,12 @@
   <section class="panel">
     <canvas id="chart"></canvas>
     <div class="legend note">
-      <span style="color:var(--weight)">━ weight</span><span style="color:var(--flow)">━ flow</span>
-      <span style="color:var(--plan)">┄ plan</span>
+      <span style="color:var(--weight)">━ weight</span><span style="color:var(--plan)">┄ plan</span>
+    </div>
+    <p class="chart-title">Pour rate (g/s)</p>
+    <canvas id="flowChart"></canvas>
+    <div class="legend note">
+      <span style="color:var(--flow)">━ pour rate (1 s average)</span><span style="color:var(--ok)">▒ target ±20 %</span>
     </div>
   </section>
 
@@ -121,6 +130,8 @@
       <input type="text" id="plan" value="0:45=45,1:15=120,1:45=180,2:15=230,3:30=300"></label>
     <label>Dose (g) <input type="number" id="dose" value="20" step="0.1" min="0"></label>
     <label>Total water <input type="text" id="ratio" readonly></label>
+    <label>Target pour rate (g/s) <input type="number" id="targetRate" step="0.5" min="0" placeholder="none"></label>
+    <span class="note" style="align-self:end">Leave empty for no target. 4–6 g/s is a typical gentle V60 pour.</span>
     <div class="wide note hidden" id="cueList"></div>
   </section>
 

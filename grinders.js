@@ -42,8 +42,10 @@ export function parseKUltra(text) {
  */
 export function grinderSetting(recipe, { grinder = "kultra", roastLevel = "" } = {}) {
   if (grinder !== "kultra" || !recipe) return null;
+  const adj = Number(recipe.grindAdjust) || 0; // a scaled recipe: coarser for a deeper bed
+  const adjWhy = adj ? `, ${adj > 0 ? "+" : ""}${fmt(adj)} for the ${adj > 0 ? "deeper" : "shallower"} bed` : "";
   const exact = parseKUltra(recipe.grindKU) ?? parseKUltra(recipe.grind);
-  if (exact != null) return { setting: fmt(exact), exact: true, why: "from the recipe" };
+  if (exact != null) return { setting: fmt(exact + adj), exact: !adj, why: `from the recipe${adjWhy}` };
   const words = String(recipe.grind || "").toLowerCase();
   const hit = KULTRA_WORDS.find(([re]) => re.test(words));
   let x = hit ? hit[1] : KULTRA_DRIPPER[recipe.dripper] ?? 8.0;
@@ -51,7 +53,7 @@ export function grinderSetting(recipe, { grinder = "kultra", roastLevel = "" } =
   const roast = String(roastLevel).toLowerCase();
   if (/light/.test(roast) && !/medium/.test(roast)) { x -= 0.5; why.push("½ number finer for a light roast"); }
   else if (/dark/.test(roast)) { x += 0.5; why.push("½ number coarser for a dark roast"); }
-  return { setting: fmt(x), exact: false, why: why.join(", ") };
+  return { setting: fmt(x + adj), exact: false, why: why.join(", ") + adjWhy };
 }
 
 /** How to read a K-Ultra number on the dial: 8.1 → "number 8, click 1"; 10.2 → "one full turn, then number 0, click 2". */

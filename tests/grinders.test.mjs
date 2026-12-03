@@ -36,3 +36,8 @@ test("the dial reading", () => {
   assert.equal(kultraDial("7.0"), "number 7");
   assert.equal(kultraDial("10.2"), "one full turn, then number 0, click 2");
 });
+
+test("a scaled recipe's grind adjustment shows in the setting", () => {
+  assert.deepEqual(grinderSetting({ grind: "7.3", grindAdjust: 0.3 }), { setting: "7.6", exact: false, why: "from the recipe, +0.3 for the deeper bed" });
+  assert.equal(grinderSetting({ grind: "medium-fine", grindAdjust: 0.3 }).setting, "7.8");
+});

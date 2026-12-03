@@ -49,6 +49,9 @@
   .recipe { display: grid; grid-template-columns: 1fr 110px; gap: 10px; }
   .recipe .wide { grid-column: 1 / -1; }
   .recipe label { align-self: start; }
+  .dose-row { display: flex; gap: 6px; } .dose-row input { flex: 1; min-width: 0; }
+  .weigh { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 6px; }
+  .weigh .big { font-size: 40px; font-weight: 700; font-variant-numeric: tabular-nums; }
   canvas.cam { width: 100%; max-height: 60vh; object-fit: contain; background: #000; border-radius: 8px; }
   .check { display: flex; gap: 6px; align-items: center; color: var(--ink); font-size: 14px; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
@@ -214,8 +217,10 @@
     <label class="wide">Plan (time = cumulative grams)
       <input type="text" id="plan" value="0:45=45,1:15=120,1:45=180,2:15=230,3:30=300">
       <span class="note hidden" id="planLocked">Comes from the recipe above. To change it, edit the recipe in <i>My recipes</i>.</span></label>
-    <label>Dose (g) <input type="number" id="dose" value="20" step="0.1" min="0"></label>
+    <label>Dose (g) <span class="dose-row"><input type="number" id="dose" value="20" step="0.1" min="0">
+      <button id="weighBtn" disabled title="Weigh the beans on the scale">Weigh</button></span></label>
     <label>Total water <input type="text" id="ratio" readonly></label>
+    <div class="wide weigh hidden" id="weighBox"></div>
     <label>Target pour rate (g/s) <input type="number" id="targetRate" step="0.5" min="0" placeholder="none"></label>
     <span class="note" style="align-self:end">Leave empty for no target. 4–6 g/s is a typical gentle V60 pour.</span>
     <label>Dripper + wet paper (g) <input type="number" id="dripperG" step="0.1" min="0" placeholder="weigh once"></label>

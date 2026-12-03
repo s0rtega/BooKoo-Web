@@ -1,12 +1,13 @@
 import {
   SERVICE, CHAR_COMMAND, CHAR_DATA, CMD, command, parseNotification, weightPacket,
-  parsePlan, parseTime, pacing, fmtTime, toExportJson, toCsv, exportFileName,
+  parsePlan, parseTime, pacing, fmtTime, toExportJson, toCsv, exportFileName, powderWeightCommand,
 } from "./protocol.js";
 import { analyseBrew, brewSummary, BAND, LIFT_DROP } from "./analysis.js";
 import { coachBrew, historyEntry, readBeanLabel, DEFAULT_PLAN } from "./coach.js";
 import { COFFEE_FIELDS, daysOffRoast, restNote, coffeeTitle, coffeeStats, coffeeForCoach, mergeLabel } from "./coffees.js";
 import { TASTING_STEPS, FLAVOUR_GROUPS, TRAINING } from "./tasting.js";
 import { BrewCamera, cameraSupported } from "./video.js";
+import { pourSteps, cuesFromPlan, scaleRecipe, steadyWeight, doseAdvice } from "./guide.js";
 import { TIERS, compactHistory, brewTotal, buildBackup, planRestore, backupDue } from "./storage.js";
 import { GRINDERS, grinderSetting, kultraDial } from "./grinders.js";
 import { DRIPPERS, dripperName, normalizeRecipe, recipeWater, recipeLink, recipesFromHash, recipeFromCoaching, byDripper } from "./recipes.js";
@@ -31,7 +32,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-03 · backup";
+const APP_VERSION = "2026-12-03 · dose and scaling";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -69,6 +70,16 @@ async function connectBle() {
     onBytes(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
   });
   await dataChar.startNotifications();
+  // The scale's own auto-timer events (and the dose set on the scale) may come on the command characteristic.
+  state.ff12 = false;
+  try {
+    cmdChar.addEventListener("characteristicvaluechanged", (e) => {
+      const v = e.target.value;
+      onBytes(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+    });
+    await cmdChar.startNotifications();
+    state.ff12 = true;
+  } catch { /* this scale or browser doesn't notify there: the app's own start and stop detection is enough */ }
   device.addEventListener("gattserverdisconnected", () => onDisconnected("Scale disconnected"));
   let queue = Promise.resolve();
   return {
@@ -146,6 +157,7 @@ function onBytes(bytes) {
   for (const p of parseNotification(bytes)) {
     if (p.type === "weight") onWeight(p);
     else if (p.type === "auto") onAutoEvent(p);
+    else if (p.type === "powder") onScaleDose(p.grams);
     else if (p.type === "bad-checksum") console.debug("dropped packet with bad checksum");
   }
 }
@@ -157,11 +169,19 @@ function onWeight(p) {
   // the scale's flow jumps around: a short running average (~1 s at 10 packets/s) is easier to pour to
   L.flowS = L.flowS === null ? L.flow : L.flowS + 0.25 * (L.flow - L.flowS);
   L.battery = p.battery;
+  if (!state.batteryWarned && p.battery > 0 && p.battery < 20) {
+    state.batteryWarned = true;
+    if (!state.rec) setStatus(`Scale battery at ${p.battery}%: charge it soon, or it may switch off mid-brew.`);
+  }
   if (L.smoothing !== p.smoothing) { L.smoothing = p.smoothing; $("smoothing").checked = p.smoothing; }
   if (state.armed) {
     // the tare takes a moment: only arm once the scale has read ~0
     if (Math.abs(L.grams) < 0.5) state.zeroSeen = true;
     else if (state.zeroSeen && L.grams >= AUTOSTART_GRAMS) beginRecording(true);
+  }
+  if (state.weigh) {
+    state.weigh.samples.push({ at: performance.now(), g: L.grams });
+    if (state.weigh.samples.length > 60) state.weigh.samples.shift();
   }
   if (state.rec) {
     const t = (performance.now() - state.rec.t0) / 1000 * state.rec.speed;
@@ -187,15 +207,18 @@ function checkLift(t) {
 function onAutoEvent(p) {
   const rec = state.rec;
   if (rec) rec.events.push({ event: p.event, t: (performance.now() - rec.t0) / 1000 * rec.speed, grams: p.grams, result: p.result });
+  state.autoEvents = (state.autoEvents || 0) + 1;
   if (p.event === "started" && state.armed) beginRecording(false);
-  if (p.event === "stopped" && rec) stopBrew();
+  // a "stopped" from the scale's own auto mode is only logged: with "flow stops" it would end the brew at the bloom pause
 }
 
 // ------------------------------------------------------------------ brew flow
 function send(cmd, d1, d2) { state.link?.write(command(cmd, d1, d2)); }
 
 function startBrew() {
+  endWeigh();
   saveSettings();
+  if (Number($("dose").value) > 0) state.link?.write(powderWeightCommand(Number($("dose").value))); // ratio on the scale (firmware ≥ 4)
   primeSpeech();
   state.last = null;
   $("result").classList.add("hidden");
@@ -224,6 +247,7 @@ function beginRecording(fromWater) {
     planText: $("plan").value.trim(), scale: state.link?.name || "", targetRate: state.targetRate,
     coffeeId: $("coffeeSel").value || null,
     dripper: $("dripper").value || null, recipeId: state.recipeId || null,
+    doseWeighed: state.doseWeighed != null && Math.abs(state.doseWeighed - Number($("dose").value)) < 0.05,
     dripperG: Number($("dripperG").value) > 0 ? Number($("dripperG").value) : null, dryAt: null,
     experiment: state.exp && !state.exp.done && state.expValue != null
       ? { id: state.exp.id, variable: state.exp.variable, value: state.expValue } : null,
@@ -367,6 +391,7 @@ function addHistory(rec) {
   entry.coffeeId = rec.coffeeId || null;
   entry.dripper = rec.dripper || null;
   entry.recipeId = rec.recipeId || null;
+  entry.doseWeighed = !!rec.doseWeighed;
   if (rec.coffeeId) { // the first brew of a sealed bag opens it
     const list = loadCoffees(), c = list.find((x) => x.id === rec.coffeeId);
     if (c && c.status === "sealed") { c.status = "open"; c.opened = rec.startedAt.slice(0, 10); saveCoffees(list); }
@@ -591,6 +616,7 @@ function render() {
       : rec ? rec.points[rec.points.length - 1].t : 0;
     $("time").textContent = fmtTime(t);
     renderPace(t);
+    if (state.weigh) renderWeigh();
     drawChart(rec, t);
   }
   requestAnimationFrame(render);
@@ -753,7 +779,8 @@ let keepAwakeTimer = null;
 function onConnected(link) {
   state.link = link;
   setStatus(`Connected to ${link.name}`);
-  for (const id of ["start", "tare", "reset", "smoothing"]) $(id).disabled = false;
+  for (const id of ["start", "tare", "reset", "smoothing", "weighBtn"]) $(id).disabled = false;
+  state.batteryWarned = false;
   $("connect").classList.add("hidden"); $("demo").classList.add("hidden");
   $("disconnect").classList.remove("hidden");
   // firmware >= 4.0.1 resets its auto-off countdown on this; older firmware ignores unknown commands
@@ -764,7 +791,8 @@ function onDisconnected(msg) {
   clearInterval(keepAwakeTimer);
   if (state.rec) stopBrew();
   state.link = null; state.armed = false;
-  for (const id of ["start", "tare", "reset", "smoothing"]) $(id).disabled = true;
+  for (const id of ["start", "tare", "reset", "smoothing", "weighBtn"]) $(id).disabled = true;
+  endWeigh();
   $("connect").classList.remove("hidden"); $("demo").classList.remove("hidden");
   $("disconnect").classList.add("hidden");
   toggleBrewButtons(false);
@@ -780,7 +808,7 @@ function saveSettings() {
   store.set(SETTINGS_KEY, JSON.stringify({ plan: $("plan").value, dose: $("dose").value,
     dripper: $("dripper").value || state.savedDripper || "v60", recipeId: state.recipeId || null,
     name: $("name").value, coffeeId: $("coffeeSel").value || state.savedCoffeeId || "", autostart: $("autostart").checked, cues: state.cues, speakCues: $("speakCues").checked,
-    targetRate: $("targetRate").value, dripperG: $("dripperG").value, grinder: $("grinder").value || state.savedGrinder || "kultra" }));
+    targetRate: $("targetRate").value, dripperG: $("dripperG").value, grinder: $("grinder").value || state.savedGrinder || "kultra", myDose: state.myDose || null }));
   renderCueList();
   state.dirty = true;
 }
@@ -799,6 +827,7 @@ function loadSettings() {
       state.savedCoffeeId = s.coffeeId || "";
       state.savedDripper = s.dripper || "v60";
       state.savedGrinder = s.grinder || "kultra";
+      state.myDose = Number(s.myDose) || Number(s.dose) || null;
       state.recipeId = s.recipeId || null;
       $("speakCues").checked = s.speakCues !== false;
     }
@@ -1274,6 +1303,79 @@ function renderRecipeSelect() {
       `<option value="${e(r.id)}"${r.id === selected ? " selected" : ""}>${e(r.name)}</option>`).join("")}</optgroup>`).join("");
 }
 
+/** The dose this brewer usually uses: the last one weighed or typed (20 g until known). */
+const myDose = () => Number(state.myDose) || 20;
+
+function scaleAndUse(r, dose) {
+  let out;
+  try { out = scaleRecipe(r, dose); } catch (err) { $("recipeStatus").textContent = err.message; return; }
+  let rec;
+  try { rec = normalizeRecipe(out.recipe); } catch (err) { $("recipeStatus").textContent = err.message; return; }
+  const list = loadRecipes();
+  const same = list.find((x) => sameRecipe(x, rec));
+  if (!same) { list.unshift(rec); saveRecipes(list); }
+  useRecipe(same || rec);
+  const msg = `Saved and loaded “${rec.name}”. ${loadedMsg(same || rec).replace(/^Loaded “[^”]*”\.\s*/, "")}`;
+  $("recipeStatus").textContent = [msg, ...out.warnings].join(" ");
+  $("recipeLoaded").insertAdjacentHTML("beforeend", out.warnings.length ? `<br><span class="err">${escapeHtml(out.warnings.join(" "))}</span>` : "");
+}
+
+// ------------------------------------------------------------------ weighing the dose
+function startWeigh() {
+  if (!state.link || state.rec || state.armed) return;
+  send(CMD.tare);
+  state.weigh = { samples: [], target: Number($("dose").value) || myDose(), since: performance.now() };
+  $("weighBox").classList.remove("hidden");
+  state.dirty = true;
+}
+function endWeigh() {
+  state.weigh = null;
+  delete $("weighBox").dataset.ready;
+  $("weighBox").classList.add("hidden");
+  $("weighBox").innerHTML = "";
+}
+function renderWeigh() {
+  const w = state.weigh, g = state.live.grams ?? 0;
+  // ignore the readings from before the tare took effect
+  const samples = w.samples.filter((s) => s.at > w.since + 600);
+  const steady = steadyWeight(samples);
+  const advice = doseAdvice(steady ?? g, w.target);
+  const box = $("weighBox");
+  if (!box.dataset.ready) {
+    box.innerHTML = `<div><b>Weigh the beans.</b> <span class="note">The scale was tared: put your dosing cup or the beans on it.
+      Target <input type="number" id="weighTarget" step="0.1" value="${w.target}" style="width:5em"> g.</span></div>
+      <div class="big" id="weighG"></div><div id="weighAdvice"></div>
+      <div class="controls"><button id="weighUse" class="primary" disabled>Use this dose</button><button id="weighTare">Tare</button><button id="weighCancel">Cancel</button></div>
+      <p class="note" style="margin:0">Fix the dose to the target rather than changing the water: it keeps the recipe's ratio.
+      Then take the beans off and put the dripper on: <i>Start brew</i> tares again.</p>`;
+    box.dataset.ready = "1";
+    $("weighTarget").onchange = () => { w.target = Number($("weighTarget").value) || w.target; };
+    $("weighTare").onclick = () => { send(CMD.tare); w.since = performance.now(); w.samples = []; };
+    $("weighCancel").onclick = endWeigh;
+    $("weighUse").onclick = () => {
+      const s = steadyWeight(w.samples.filter((x) => x.at > w.since + 600));
+      if (!s) return;
+      $("dose").value = s; state.doseWeighed = s; state.myDose = s;
+      state.link?.write(powderWeightCommand(s));
+      saveSettings(); renderRecipeLoaded();
+      endWeigh();
+      setStatus(`Dose ${s} g weighed. Take the beans off the scale, grind, then put the dripper on and tap Start brew.`);
+    };
+  }
+  $("weighG").textContent = `${g.toFixed(1)} g`;
+  $("weighAdvice").innerHTML = steady == null ? `<span class="note">Waiting for a steady reading…</span>`
+    : `<span class="${advice.ok ? "ok" : "warn"}">${escapeHtml(advice.text)}</span>`;
+  $("weighUse").disabled = steady == null;
+  $("weighUse").textContent = steady == null ? "Use this dose" : `Use ${steady.toFixed(1)} g`;
+}
+
+/** The scale reports the dose set on it (Ratio mode, firmware ≥ 4): offer it. */
+function onScaleDose(grams) {
+  if (!(grams > 0) || state.rec || Math.abs(grams - Number($("dose").value)) < 0.05) return;
+  setStatus(`The scale's dose is ${grams.toFixed(1)} g.`);
+  state.scaleDose = grams;
+}
+
 function renderRecipeLoaded() {
   renderRecipeSelect();
   const r = loadRecipes().find((x) => x.id === state.recipeId);
@@ -1281,6 +1383,11 @@ function renderRecipeLoaded() {
   $("recipeLoaded").innerHTML = r
     ? `Recipe: <b>${escapeHtml(r.name)}</b>${changed ? " (edited)" : ""}${grindHtml(r)}${r.waterC ? ` · ${r.waterC} °C` : ""}`
     : loadRecipes().length ? "" : "Save recipes in <i>My recipes</i> to pick them from a list.";
+  if (r?.doseG && Math.abs(r.doseG - myDose()) >= 0.5 && !/\(adapted\)$/.test(r.name)) {
+    $("recipeLoaded").insertAdjacentHTML("beforeend", `<br>This recipe is for ${r.doseG} g; you usually brew ${myDose()} g.
+      <button id="scaleToMine">Scale to ${myDose()} g</button>`);
+    $("scaleToMine").onclick = () => scaleAndUse(r, myDose());
+  }
 }
 
 /** The grinder setting for a recipe, on the brewer's grinder and for the coffee in the hopper. */
@@ -1328,7 +1435,7 @@ function renderRecipes() {
       ${r.cues?.length ? `<div class="note">${r.cues.length} spoken cue${r.cues.length > 1 ? "s" : ""}</div>` : ""}
       ${r.source ? `<div class="note">From: ${e(r.source)}</div>` : ""}
       <div class="acts"><button data-act="use" data-id="${e(r.id)}" class="primary">Use</button>
-        <button data-act="share" data-id="${e(r.id)}">Share</button><button data-act="edit" data-id="${e(r.id)}">Edit</button>
+        ${r.doseG ? `<button data-act="scale" data-id="${e(r.id)}">Scale…</button>` : ""}<button data-act="share" data-id="${e(r.id)}">Share</button><button data-act="edit" data-id="${e(r.id)}">Edit</button>
         <button data-act="del" data-id="${e(r.id)}" title="Delete">✕</button></div></div>`).join("")).join("")
     : `<p class="note" style="margin:0">No recipes yet. Save the one you brew, save a coaching's next recipe, or open a recipe link.</p>`;
 }
@@ -1446,6 +1553,10 @@ function initRecipes() {
     const act = b.dataset.act;
     if (act === "use") { useRecipe(r); $("recipeStatus").textContent = loadedMsg(r); $("plan").scrollIntoView({ behavior: "smooth", block: "center" }); }
     if (act === "share") shareRecipe(r);
+    if (act === "scale") {
+      const v = prompt(`Scale “${r.name}” (${r.doseG} g) to what dose, in grams?`, String(myDose()));
+      if (v) scaleAndUse(r, Number(v.replace(",", ".")));
+    }
     if (act === "edit") showRecipeForm(r, false);
     if (act === "del" && confirm(`Delete the recipe “${r.name}”?`)) { list.splice(list.indexOf(r), 1); saveRecipes(list); renderRecipes(); renderRecipeLoaded(); }
   };
@@ -1712,6 +1823,8 @@ $("start").onclick = startBrew;
 $("stop").onclick = stopBrew;
 $("dry").onclick = markDry;
 $("tare").onclick = () => send(CMD.tare);
+$("weighBtn").onclick = () => (state.weigh ? endWeigh() : startWeigh());
+$("dose").addEventListener("change", () => { if (Number($("dose").value) > 0) { state.myDose = Number($("dose").value); saveSettings(); } });
 $("backupBtn").onclick = backupAll;
 $("restoreBtn").onclick = () => $("restoreFile").click();
 $("restoreFile").onchange = (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) restoreFrom(f); };

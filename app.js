@@ -24,7 +24,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-03 · tasting + beans + how-to";
+const APP_VERSION = "2026-12-03 · coffee lists";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -688,6 +688,7 @@ function initCoach() {
   };
   buildTastingForm();
   for (const id of ["tCoffee", "tGrind", "tTemp"]) $(id).addEventListener("input", renderChanges);
+  $("tCoffeeSel").addEventListener("change", renderChanges);
   renderCueList();
 }
 
@@ -721,7 +722,9 @@ function paintTasting() {
 }
 
 function readTaste() {
-  return { rating: state.rating, notes: $("tasteNotes").value.trim(), coffee: $("tCoffee").value.trim(),
+  const pick = usingLibrary() ? loadCoffees().find((c) => c.id === $("tCoffeeSel").value) : null;
+  return { rating: state.rating, notes: $("tasteNotes").value.trim(),
+    coffee: usingLibrary() ? (pick ? coffeeTitle(pick) : "") : $("tCoffee").value.trim(), coffeeId: pick?.id || null,
     grind: $("tGrind").value.trim(), waterC: Number($("tTemp").value) || null, changed: $("tChanged").value.trim(),
     sensory: { ...state.sensory }, tags: [...state.tags], drinkG: Number($("tDrink").value) > 0 ? Number($("tDrink").value) : null };
 }
@@ -732,6 +735,7 @@ function saveTaste() {
   if (!entry) return null;
   const taste = readTaste();
   const patch = { taste };
+  if (usingLibrary()) patch.coffeeId = taste.coffeeId; // picking another coffee here relinks the brew
   if (taste.drinkG !== (entry.summary?.drinkG ?? null)) patch.summary = resummarise({ ...entry, taste });
   const b = updateHistory(state.lastId, patch);
   if (state.exp && !state.exp.done) { state.expValue = nextValue(state.exp, loadHistory()); renderExperiment(); }
@@ -810,7 +814,8 @@ function renderExperiment() {
       <div class="grid4">
         <label>What to change <select id="expVar">${Object.entries(VARIABLES).map(([k, v]) => `<option value="${k}">${v.label}${v.unit ? ` (${v.unit})` : ""}</option>`).join("")}</select></label>
         <label>Values to try <input type="text" id="expValues" placeholder="${VARIABLES.grind.example}"></label>
-        <label>Coffee <input type="text" id="expCoffee" value="${e($("name").value.trim())}" placeholder="Ethiopia Guji"></label>
+        ${usingLibrary() ? `<label>Coffee <select id="expCoffee">${coffeeOptions($("coffeeSel").value, false)}</select></label>`
+          : `<label>Coffee <input type="text" id="expCoffee" value="${e($("name").value.trim())}" placeholder="Ethiopia Guji"></label>`}
       </div>
       <p class="note" style="margin:0">Grind steps of 3–5 clicks (0.3–0.5 on the K-Ultra) or 2 °C are big enough to taste and small enough to learn from.</p>
       <div class="controls"><button id="expStart" class="primary">Start experiment</button><span class="status" id="expMsg"></span></div>`;
@@ -818,9 +823,12 @@ function renderExperiment() {
     $("expStart").onclick = () => {
       const values = parseValues($("expValues").value);
       if (values.length < 2) { $("expMsg").textContent = "Enter at least two values, separated by commas."; return; }
-      state.exp = { id: new Date().toISOString(), variable: $("expVar").value, values, coffee: $("expCoffee").value.trim(), startedAt: new Date().toISOString(), done: false };
+      const pick = usingLibrary() ? loadCoffees().find((c) => c.id === $("expCoffee").value) : null;
+      state.exp = { id: new Date().toISOString(), variable: $("expVar").value, values, startedAt: new Date().toISOString(), done: false,
+        coffee: pick ? coffeeTitle(pick) : $("expCoffee").value.trim(), coffeeId: pick?.id || null };
       state.expValue = values[0];
-      if (state.exp.coffee && !$("name").value.trim()) { $("name").value = state.exp.coffee; }
+      if (pick) { renderCoffeeSelect(pick.id); $("coffeeSel").onchange(); } // an experiment is about one coffee: brew that one
+      else if (state.exp.coffee && !$("name").value.trim()) $("name").value = state.exp.coffee;
       saveExperiment(); applyExpValue(); renderExperiment();
     };
     return;
@@ -875,6 +883,7 @@ function resetTaste() {
   const next = prev?.coaching?.nextRecipe;
   const bean = cur?.coffeeId && loadCoffees().find((c) => c.id === cur.coffeeId);
   $("tCoffee").value = (bean && coffeeTitle(bean)) || $("name").value.trim() || prev?.taste?.coffee || "";
+  renderTasteCoffee(cur?.coffeeId || "");
   stopGuide();
   $("tGrind").value = next?.grind || prev?.taste?.grind || "";
   $("tTemp").value = next?.waterC || prev?.taste?.waterC || "";
@@ -948,6 +957,7 @@ function fillTaste(t) {
   $("tasteNotes").value = t.notes || "";
   $("tChanged").value = t.changed || "";
   if (t.coffee) $("tCoffee").value = t.coffee;
+  if (t.coffeeId) renderTasteCoffee(t.coffeeId);
   if (t.grind) $("tGrind").value = t.grind;
   if (t.waterC) $("tTemp").value = t.waterC;
   if (t.drinkG) $("tDrink").value = t.drinkG;
@@ -1051,8 +1061,10 @@ function initBeans() {
   $("coffeeSel").onchange = () => {
     const c = loadCoffees().find((x) => x.id === $("coffeeSel").value);
     if (c) $("name").value = coffeeTitle(c);
+    else if (usingLibrary()) $("name").value = "";
     state.savedCoffeeId = $("coffeeSel").value;
     saveSettings(); renderCoffeeInfo();
+    if (!state.exp) renderExperiment(); // a new experiment starts on the coffee you're brewing
   };
   $("dlBeans").onclick = () => {
     const h = loadHistory();
@@ -1099,10 +1111,32 @@ function showBeanForm(c) {
   };
 }
 
+/** Once there are coffees in the library, the coffee is always picked from it (no typing); before that, it's typed. */
+const usingLibrary = () => loadCoffees().length > 0;
+
+/** <option>s for the coffees in the library: open and sealed bags first, finished ones last (marked). */
+function coffeeOptions(selected, withFinished) {
+  const rank = { open: 0, sealed: 1, finished: 2 };
+  const list = loadCoffees().filter((c) => withFinished || c.status !== "finished" || c.id === selected)
+    .sort((a, b) => (rank[a.status] ?? 1) - (rank[b.status] ?? 1));
+  return list.map((c) => `<option value="${escapeHtml(c.id)}"${c.id === selected ? " selected" : ""}>${escapeHtml(coffeeTitle(c))}${
+    c.status === "finished" ? " (finished)" : c.status === "sealed" ? " (sealed)" : ""}</option>`).join("");
+}
+
 function renderCoffeeSelect(selected = $("coffeeSel").value) {
-  const list = loadCoffees().filter((c) => c.status !== "finished" || c.id === selected);
-  $("coffeeSel").innerHTML = `<option value="">–</option>` + list.map((c) =>
-    `<option value="${escapeHtml(c.id)}"${c.id === selected ? " selected" : ""}>${escapeHtml(coffeeTitle(c))}</option>`).join("");
+  const lib = usingLibrary();
+  $("coffeeSelWrap").classList.toggle("hidden", !lib);
+  $("nameWrap").classList.toggle("hidden", lib);
+  $("coffeeSel").innerHTML = `<option value="">– choose a coffee –</option>` + coffeeOptions(selected, false);
+  renderTasteCoffee();
+}
+
+/** The tasting form's coffee: a list once the library has coffees (including finished ones, for older brews). */
+function renderTasteCoffee(selected = $("tCoffeeSel").value) {
+  const lib = usingLibrary();
+  $("tCoffeeSelWrap").classList.toggle("hidden", !lib);
+  $("tCoffeeWrap").classList.toggle("hidden", lib);
+  if (lib) $("tCoffeeSel").innerHTML = `<option value="">– choose –</option>` + coffeeOptions(selected, true);
 }
 
 function beanLine(c) {
@@ -1235,6 +1269,7 @@ renderExperiment();
 initBeans();
 initGuide();
 $("ver").textContent = `Version ${APP_VERSION}`;
+$("expPanel").addEventListener("toggle", () => { if ($("expPanel").open && !state.exp) renderExperiment(); });
 // the steps start open until you've recorded a few brews; your open/closed choice is remembered
 {
   const seen = store.get("pourover-coach-howto");

@@ -46,6 +46,7 @@
                     background: var(--bg); color: var(--ink); width: 100%; }
   .recipe { display: grid; grid-template-columns: 1fr 110px; gap: 10px; }
   .recipe .wide { grid-column: 1 / -1; }
+  .recipe label { align-self: start; }
   .check { display: flex; gap: 6px; align-items: center; color: var(--ink); font-size: 14px; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
   td, th { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; }
@@ -178,9 +179,11 @@
   </section>
 
   <section class="panel recipe">
-    <label class="wide">Coffee from my beans <select id="coffeeSel"><option value="">–</option></select></label>
+    <label class="wide hidden" id="coffeeSelWrap">Coffee <select id="coffeeSel"><option value="">– choose a coffee –</option></select>
+      <span class="note">Not in the list? Add it in <i>My coffees</i> below.</span></label>
     <div class="wide note hidden" id="coffeeInfo"></div>
-    <label class="wide">Coffee / note <input type="text" id="name" placeholder="e.g. Ethiopia Guji, V60, 7.3"></label>
+    <label class="wide" id="nameWrap">Coffee <input type="text" id="name" placeholder="e.g. Ethiopia Guji">
+      <span class="note">Add your bags in <i>My coffees</i> below to pick them from a list instead.</span></label>
     <label class="wide">Plan (time = cumulative grams)
       <input type="text" id="plan" value="0:45=45,1:15=120,1:45=180,2:15=230,3:30=300"></label>
     <label>Dose (g) <input type="number" id="dose" value="20" step="0.1" min="0"></label>
@@ -188,8 +191,7 @@
     <label>Target pour rate (g/s) <input type="number" id="targetRate" step="0.5" min="0" placeholder="none"></label>
     <span class="note" style="align-self:end">Leave empty for no target. 4–6 g/s is a typical gentle V60 pour.</span>
     <label>Dripper + wet paper (g) <input type="number" id="dripperG" step="0.1" min="0" placeholder="weigh once"></label>
-    <span class="note" style="align-self:end">Weigh the dripper with a rinsed paper once. Then, when you lift the dripper off at the end,
-      the app works out how much coffee you got and how much water the grounds kept.</span>
+    <span class="note" style="align-self:end">Weigh it once: with it, lifting the dripper off at the end gives your drink weight.</span>
     <div class="wide note hidden" id="cueList"></div>
   </section>
 
@@ -244,7 +246,8 @@
     <label data-step="rating">Taste notes (tap the keyboard's mic to dictate)
       <textarea id="tasteNotes" rows="3" placeholder="Sweet? Sour? Bitter, dry, hollow, muddy? Body, aftertaste…"></textarea></label>
     <div class="grid4 free">
-      <label>Coffee <input type="text" id="tCoffee" placeholder="Ethiopia Guji"></label>
+      <label id="tCoffeeWrap">Coffee <input type="text" id="tCoffee" placeholder="Ethiopia Guji"></label>
+      <label id="tCoffeeSelWrap" class="hidden">Coffee <select id="tCoffeeSel"></select></label>
       <label>Grind <input type="text" id="tGrind" placeholder="7.3"></label>
       <label>Water °C <input type="number" id="tTemp" placeholder="93" step="0.5"></label>
       <label>Drink weight (g) <input type="number" id="tDrink" placeholder="auto" step="0.1"></label>

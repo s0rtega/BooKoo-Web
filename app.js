@@ -3,7 +3,7 @@ import {
   parsePlan, parseTime, pacing, fmtTime, toExportJson, toCsv, exportFileName,
 } from "./protocol.js";
 import { analyseBrew, brewSummary, BAND, LIFT_DROP } from "./analysis.js";
-import { coachBrew, historyEntry, readBeanLabel } from "./coach.js";
+import { coachBrew, historyEntry, readBeanLabel, DEFAULT_PLAN } from "./coach.js";
 import { COFFEE_FIELDS, daysOffRoast, restNote, coffeeTitle, coffeeStats, coffeeForCoach, mergeLabel } from "./coffees.js";
 import { TASTING_STEPS, FLAVOUR_GROUPS, TRAINING } from "./tasting.js";
 import { DRIPPERS, dripperName, normalizeRecipe, recipeWater, recipeLink, recipesFromHash, recipeFromCoaching, byDripper } from "./recipes.js";
@@ -26,7 +26,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-03 · charts fill their box";
+const APP_VERSION = "2026-12-03 · recipe list";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -1052,12 +1052,32 @@ function useRecipe(r) {
   renderRecipes();
 }
 
+/**
+ * Once there are saved recipes, the plan is chosen from them (grouped by dripper) instead of typed.
+ * The default plan stays available, and a plan the coach just loaded shows as "current, not saved".
+ */
+function renderRecipeSelect() {
+  const list = loadRecipes(), lib = list.length > 0, e = escapeHtml;
+  $("recipeSelWrap").classList.toggle("hidden", !lib);
+  $("plan").readOnly = lib;
+  $("planLocked").classList.toggle("hidden", !lib);
+  if (!lib) return;
+  const plan = $("plan").value.trim();
+  const cur = list.find((r) => r.id === state.recipeId);
+  const selected = cur ? cur.id : plan === DEFAULT_PLAN ? "__default" : "__current";
+  $("recipeSel").innerHTML = (selected === "__current" ? `<option value="__current" selected>Current plan (not saved): ${e(plan)}</option>` : "")
+    + `<option value="__default"${selected === "__default" ? " selected" : ""}>Default plan (${e(DEFAULT_PLAN)})</option>`
+    + byDripper(list).map((g) => `<optgroup label="${e(g.name)}">${g.recipes.map((r) =>
+      `<option value="${e(r.id)}"${r.id === selected ? " selected" : ""}>${e(r.name)}</option>`).join("")}</optgroup>`).join("");
+}
+
 function renderRecipeLoaded() {
+  renderRecipeSelect();
   const r = loadRecipes().find((x) => x.id === state.recipeId);
   const changed = r && (r.plan !== $("plan").value.trim() || (r.doseG && r.doseG !== Number($("dose").value)));
   $("recipeLoaded").innerHTML = r
     ? `Recipe: <b>${escapeHtml(r.name)}</b>${changed ? " (edited)" : ""}${r.grind ? ` · grind ${escapeHtml(r.grind)}` : ""}${r.waterC ? ` · ${r.waterC} °C` : ""}`
-    : "Load a saved recipe from <i>My recipes</i>.";
+    : loadRecipes().length ? "" : "Save recipes in <i>My recipes</i> to pick them from a list.";
 }
 
 function recipeSummary(r) {
@@ -1075,6 +1095,7 @@ function renderRecipes() {
     .map(([k, n]) => `<option value="${k}"${k === filter ? " selected" : ""}>${n} (${counts[k]})</option>`).join("");
   if (filter !== "all" && !counts[filter]) $("recipeFilter").value = "all";
   $("recipesBadge").textContent = list.length ? `· ${list.length}` : "";
+  renderRecipeSelect();
   const groups = byDripper(list).filter((g) => $("recipeFilter").value === "all" || g.key === $("recipeFilter").value);
   $("recipeList").innerHTML = groups.length ? groups.map((g) => `<div class="dripper-h">${e(g.name)}</div>` + g.recipes.map((r) =>
     `<div class="recipe-card ${r.id === state.recipeId ? "current" : ""}"><div class="t">${e(r.name)}</div>
@@ -1201,6 +1222,17 @@ function initRecipes() {
     if (act === "del" && confirm(`Delete the recipe “${r.name}”?`)) { list.splice(list.indexOf(r), 1); saveRecipes(list); renderRecipes(); renderRecipeLoaded(); }
   };
   $("plan").addEventListener("input", renderRecipeLoaded);
+  $("recipeSel").onchange = () => {
+    const v = $("recipeSel").value;
+    if (v === "__current") return;
+    if (v === "__default") {
+      $("plan").value = DEFAULT_PLAN; state.recipeId = null; state.cues = [];
+      saveSettings(); renderRecipeLoaded(); renderRecipes();
+      return;
+    }
+    const r = loadRecipes().find((x) => x.id === v);
+    if (r) useRecipe(r);
+  };
   renderRecipes();
   renderRecipeLoaded();
   handleRecipeLink();

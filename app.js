@@ -26,7 +26,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-03 · wide charts";
+const APP_VERSION = "2026-12-03 · charts fill their box";
 
 // ------------------------------------------------------------------ state
 const state = {

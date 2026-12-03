@@ -24,7 +24,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-03 · tasting + beans";
+const APP_VERSION = "2026-12-03 · tasting + beans + how-to";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -1235,5 +1235,11 @@ renderExperiment();
 initBeans();
 initGuide();
 $("ver").textContent = `Version ${APP_VERSION}`;
+// the steps start open until you've recorded a few brews; your open/closed choice is remembered
+{
+  const seen = store.get("pourover-coach-howto");
+  $("howTo").open = seen === null ? loadHistory().length < 3 : seen === "open";
+  $("howTo").addEventListener("toggle", () => store.set("pourover-coach-howto", $("howTo").open ? "open" : "closed"));
+}
 renderHistory();
 requestAnimationFrame(render);

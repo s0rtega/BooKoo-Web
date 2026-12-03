@@ -103,6 +103,7 @@
   .bean.finished { opacity: .6; }
   .train { display: grid; gap: 10px; }
   .train div { border-top: 1px solid var(--line); padding-top: 8px; }
+  .steps { margin: 8px 0 0; padding-left: 1.3em; display: grid; gap: 6px; }
   .exp-table { font-size: 13px; } .exp-table td, .exp-table th { padding: 6px 3px; }
   select { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); width: 100%; }
 </style>
@@ -123,6 +124,26 @@
     <code>localhost</code>. On iPhone, Safari has no Web Bluetooth; a browser such as Bluefy does.
     The Demo button works everywhere.
   </div>
+
+  <section class="panel">
+    <details id="howTo">
+      <summary>How to record a brew</summary>
+      <ol class="steps">
+        <li><b>Connect</b> the scale (Connect scale). The first time, weigh your dripper with a rinsed paper and enter it in
+          <i>Dripper + wet paper</i> below.</li>
+        <li><b>Set up the brew:</b> pick the coffee from <i>My coffees</i>, and check the plan, dose and target pour rate.</li>
+        <li><b>Put everything on the scale:</b> server, dripper with the rinsed paper, and the ground coffee in it.</li>
+        <li><b>Tap Start brew.</b> The scale tares itself, and recording starts the moment water hits the coffee. Keep
+          <i>Start when water hits the scale</i> ticked.</li>
+        <li><b>Pour</b> following the pace bar: green g/s means on target, and "slow down" / "speed up" tell you which way.
+          Don't lean on the scale or rest the kettle on it. A swirl is fine.</li>
+        <li>When the water has drained and the bed looks dry, tap <b>Bed dry</b>.</li>
+        <li><b>Lift the dripper off</b> the server and put it aside. The recording stops by itself after about 3 seconds
+          (or tap Stop brew).</li>
+        <li><b>Taste:</b> tap <i>Guide me through tasting</i>, then <i>Coach this brew</i> or <i>Save tasting only</i>.</li>
+      </ol>
+    </details>
+  </section>
 
   <section class="panel readout" aria-live="off">
     <div><div class="v" id="weight">–</div><div class="l">grams</div></div>

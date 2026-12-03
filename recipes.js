@@ -41,6 +41,7 @@ export function normalizeRecipe(r) {
     doseG: num(r.doseG ?? r.dose, 1, 100),
     waterC: num(r.waterC, 60, 100),
     grind: clip(r.grind, 40),
+    grindKU: clip(r.grindKU, 10),
     pourRateGs: num(r.pourRateGs ?? r.targetRate, 0.5, 20),
     cues,
     notes: clip(r.notes, 1000),
@@ -67,7 +68,7 @@ const fromB64u = (s) => {
   return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
 };
 
-const SHARE_KEYS = ["name", "dripper", "plan", "doseG", "waterC", "grind", "pourRateGs", "cues", "notes", "source"];
+const SHARE_KEYS = ["name", "dripper", "plan", "doseG", "waterC", "grind", "grindKU", "pourRateGs", "cues", "notes", "source"];
 /** A link that adds these recipes to the app. One recipe or several. */
 export function recipeLink(recipes, base) {
   const list = (Array.isArray(recipes) ? recipes : [recipes]).map((r) => {

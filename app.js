@@ -6,6 +6,7 @@ import { analyseBrew, brewSummary, BAND, LIFT_DROP } from "./analysis.js";
 import { coachBrew, historyEntry, readBeanLabel, DEFAULT_PLAN } from "./coach.js";
 import { COFFEE_FIELDS, daysOffRoast, restNote, coffeeTitle, coffeeStats, coffeeForCoach, mergeLabel } from "./coffees.js";
 import { TASTING_STEPS, FLAVOUR_GROUPS, TRAINING } from "./tasting.js";
+import { GRINDERS, grinderSetting, kultraDial } from "./grinders.js";
 import { DRIPPERS, dripperName, normalizeRecipe, recipeWater, recipeLink, recipesFromHash, recipeFromCoaching, byDripper } from "./recipes.js";
 import { SENSORY, VARIABLES, sensoryWords, parseValues, diffBrews, describeChanges,
   experimentWarnings, nextValue, experimentRows, resummarise } from "./brewlog.js";
@@ -26,7 +27,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-03 · recipe list";
+const APP_VERSION = "2026-12-03 · grinder settings";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -595,7 +596,7 @@ function saveSettings() {
   store.set(SETTINGS_KEY, JSON.stringify({ plan: $("plan").value, dose: $("dose").value,
     dripper: $("dripper").value || state.savedDripper || "v60", recipeId: state.recipeId || null,
     name: $("name").value, coffeeId: $("coffeeSel").value || state.savedCoffeeId || "", autostart: $("autostart").checked, cues: state.cues, speakCues: $("speakCues").checked,
-    targetRate: $("targetRate").value, dripperG: $("dripperG").value }));
+    targetRate: $("targetRate").value, dripperG: $("dripperG").value, grinder: $("grinder").value || state.savedGrinder || "kultra" }));
   renderCueList();
   state.dirty = true;
 }
@@ -613,6 +614,7 @@ function loadSettings() {
       if (s.dripperG) $("dripperG").value = s.dripperG;
       state.savedCoffeeId = s.coffeeId || "";
       state.savedDripper = s.dripper || "v60";
+      state.savedGrinder = s.grinder || "kultra";
       state.recipeId = s.recipeId || null;
       $("speakCues").checked = s.speakCues !== false;
     }
@@ -893,7 +895,11 @@ function resetTaste() {
   $("tCoffee").value = (bean && coffeeTitle(bean)) || $("name").value.trim() || prev?.taste?.coffee || "";
   renderTasteCoffee(cur?.coffeeId || "");
   stopGuide();
-  $("tGrind").value = next?.grind || prev?.taste?.grind || "";
+  // a recipe brew: the grind you last used for that recipe, else the recipe's setting for your grinder
+  const rec = cur?.recipeId && loadRecipes().find((r) => r.id === cur.recipeId);
+  const sameRecipe = rec && loadHistory().find((b) => b.id !== state.lastId && b.recipeId === rec.id && b.taste?.grind);
+  const g = rec && grinderFor(rec, bean);
+  $("tGrind").value = sameRecipe?.taste.grind || g?.setting || rec?.grind || next?.grind || prev?.taste?.grind || "";
   $("tTemp").value = next?.waterC || prev?.taste?.waterC || "";
   // an experiment brew: the value under test goes straight into the form
   const x = cur?.experiment;
@@ -1076,14 +1082,34 @@ function renderRecipeLoaded() {
   const r = loadRecipes().find((x) => x.id === state.recipeId);
   const changed = r && (r.plan !== $("plan").value.trim() || (r.doseG && r.doseG !== Number($("dose").value)));
   $("recipeLoaded").innerHTML = r
-    ? `Recipe: <b>${escapeHtml(r.name)}</b>${changed ? " (edited)" : ""}${r.grind ? ` · grind ${escapeHtml(r.grind)}` : ""}${r.waterC ? ` · ${r.waterC} °C` : ""}`
+    ? `Recipe: <b>${escapeHtml(r.name)}</b>${changed ? " (edited)" : ""}${grindHtml(r)}${r.waterC ? ` · ${r.waterC} °C` : ""}`
     : loadRecipes().length ? "" : "Save recipes in <i>My recipes</i> to pick them from a list.";
+}
+
+/** The grinder setting for a recipe, on the brewer's grinder and for the coffee in the hopper. */
+function grinderFor(r, coffee) {
+  const c = coffee !== undefined ? coffee : loadCoffees().find((x) => x.id === $("coffeeSel").value);
+  return grinderSetting(r, { grinder: $("grinder").value || "kultra", roastLevel: c?.roastLevel || "" });
+}
+function grindText(r) {
+  const g = grinderFor(r);
+  if (!g) return r.grind ? `grind ${r.grind}` : "";
+  return `K-Ultra ${g.exact ? "" : "≈ "}${g.setting}`;
+}
+function grindHtml(r) {
+  const g = grinderFor(r), e = escapeHtml;
+  if (!g) return r.grind ? ` · grind ${e(r.grind)}` : "";
+  return ` · <b>K-Ultra ${g.exact ? "" : "≈ "}${g.setting}</b> <span class="note">(${e(kultraDial(g.setting))}; ${e(g.why)})</span>`;
+}
+function loadedMsg(r) {
+  const g = grindText(r);
+  return `Loaded “${r.name}”.${g ? ` Set the grinder: ${g}` : ""}${r.waterC ? `${g ? "," : ""} kettle ${r.waterC} °C` : ""}.`;
 }
 
 function recipeSummary(r) {
   const w = recipeWater(r);
   return [r.doseG && w ? `${r.doseG} g → ${w.waterG} g (1:${w.ratio})` : w ? `${w.waterG} g water` : "",
-    r.grind && `grind ${r.grind}`, r.waterC && `${r.waterC} °C`, r.pourRateGs && `${r.pourRateGs} g/s`,
+    grindText(r), r.waterC && `${r.waterC} °C`, r.pourRateGs && `${r.pourRateGs} g/s`,
     w && `pouring ends ${fmtTime(w.timeS).slice(0, -2)}`].filter(Boolean).join(" · ");
 }
 
@@ -1116,7 +1142,7 @@ function showRecipeForm(r, isNew) {
       <label style="grid-column:1/-1">Name <input type="text" id="rfName" value="${e(r.name || "")}" placeholder="e.g. 4:6 method, sweet light roast"></label>
       <label>Dripper <select id="rfDripper">${DRIPPERS.map(([k, n]) => `<option value="${k}"${k === r.dripper ? " selected" : ""}>${n}</option>`).join("")}</select></label>
       <label>Dose (g) <input type="number" id="rfDose" step="0.1" value="${r.doseG ?? ""}"></label>
-      <label>Grind <input type="text" id="rfGrind" value="${e(r.grind || "")}" placeholder="7.3"></label>
+      <label>Grind (K-Ultra number, or words) <input type="text" id="rfGrind" value="${e(r.grind || "")}" placeholder="7.3"></label>
       <label>Water °C <input type="number" id="rfTemp" step="0.5" value="${r.waterC ?? ""}"></label>
       <label>Pour rate (g/s) <input type="number" id="rfRate" step="0.5" value="${r.pourRateGs ?? ""}" placeholder="none"></label>
       <label style="grid-column:1/-1">Plan <input type="text" id="rfPlan" value="${e(r.plan || "")}"></label>
@@ -1188,7 +1214,7 @@ function showImport(rs, error) {
     addRecipes(rs);
     const r = loadRecipes().find((x) => sameRecipe(x, rs[0]));
     useRecipe(r);
-    done(`Loaded “${r.name}”.${r.grind ? ` Set the grinder to ${r.grind}` : ""}${r.waterC ? ` and the kettle to ${r.waterC} °C` : ""}.`);
+    done(loadedMsg(r));
   };
   $("riNo").onclick = () => box.classList.add("hidden");
   if ($("riCopy")) $("riCopy").onclick = async () => {
@@ -1202,6 +1228,9 @@ function initRecipes() {
   $("dripper").innerHTML = opts;
   $("dripper").value = state.savedDripper || "v60";
   $("dripper").onchange = saveSettings;
+  $("grinder").innerHTML = GRINDERS.map(([k, n]) => `<option value="${k}">${n}</option>`).join("");
+  $("grinder").value = state.savedGrinder || "kultra";
+  $("grinder").onchange = () => { saveSettings(); renderRecipeLoaded(); renderRecipes(); };
   $("recipeFilter").onchange = renderRecipes;
   $("saveRecipe").onclick = () => {
     let draft;
@@ -1216,7 +1245,7 @@ function initRecipes() {
     const b = e.target.closest("button"); if (!b) return;
     const list = loadRecipes(), r = list.find((x) => x.id === b.dataset.id); if (!r) return;
     const act = b.dataset.act;
-    if (act === "use") { useRecipe(r); $("recipeStatus").textContent = `Loaded “${r.name}”.${r.grind ? ` Set the grinder to ${r.grind}` : ""}${r.waterC ? ` and the kettle to ${r.waterC} °C` : ""}.`; $("plan").scrollIntoView({ behavior: "smooth", block: "center" }); }
+    if (act === "use") { useRecipe(r); $("recipeStatus").textContent = loadedMsg(r); $("plan").scrollIntoView({ behavior: "smooth", block: "center" }); }
     if (act === "share") shareRecipe(r);
     if (act === "edit") showRecipeForm(r, false);
     if (act === "del" && confirm(`Delete the recipe “${r.name}”?`)) { list.splice(list.indexOf(r), 1); saveRecipes(list); renderRecipes(); renderRecipeLoaded(); }
@@ -1298,6 +1327,7 @@ function initBeans() {
     showBeanForm(coffee);
   };
   $("coffeeSel").onchange = () => {
+    renderRecipeLoaded();
     const c = loadCoffees().find((x) => x.id === $("coffeeSel").value);
     if (c) $("name").value = coffeeTitle(c);
     else if (usingLibrary()) $("name").value = "";

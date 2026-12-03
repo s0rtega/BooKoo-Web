@@ -280,6 +280,29 @@
     </details>
   </section>
 
+  <section class="panel">
+    <details id="practicePanel">
+      <summary>Pour practice (water only) <span class="note" id="practiceBadge"></span></summary>
+      <div class="stack" style="margin-top:10px">
+        <p class="note" style="margin:0">Ten minutes of drills with just water and the kettle builds pour control faster than ten brews.
+          Put the empty server (or a jug) on the scale. Practice runs are kept separately from your brews.</p>
+        <div class="grid4">
+          <label style="grid-column:1/-1">Drill <select id="drill">
+            <option value="steady">Steady stream: hold a rate for 30 s</option>
+            <option value="stop">Stop on the number: 60, 120, 180 g</option>
+            <option value="pulse">Pulse rhythm: 4 × 50 g every 20 s</option></select></label>
+          <label id="drillRateWrap">Target rate (g/s) <select id="drillRate"><option>3</option><option>4</option><option selected>5</option><option>6</option><option>7</option></select></label>
+        </div>
+        <p class="note" id="drillHow" style="margin:0"></p>
+        <div class="controls"><button id="practiceStart" class="primary" disabled>Start drill</button>
+          <button id="practiceStop" class="stop hidden">Stop</button></div>
+        <div id="practiceLive" class="pace hidden"></div>
+        <div id="practiceResult"></div>
+        <div id="practiceStats" class="note"></div>
+      </div>
+    </details>
+  </section>
+
   <section class="panel note" id="resultHint">
     After each brew, this is where you get the <b>per-pour table</b> (rate, wobble, on target), the <b>tasting form</b> with the
     flavour wheel and <b>🎓 Guide me through tasting</b>, and the <b>coach</b>. To look at or taste an earlier brew, tap

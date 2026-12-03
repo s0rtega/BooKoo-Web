@@ -8,6 +8,7 @@ import { COFFEE_FIELDS, daysOffRoast, restNote, coffeeTitle, coffeeStats, coffee
 import { TASTING_STEPS, FLAVOUR_GROUPS, TRAINING } from "./tasting.js";
 import { BrewCamera, cameraSupported } from "./video.js";
 import { pourSteps, cuesFromPlan, scaleRecipe, steadyWeight, doseAdvice, PourGuide, paceTone } from "./guide.js";
+import { DRILLS, scoreSteady, StopDrill, scoreStops, scorePulses, practiceStats } from "./practice.js";
 import { TIERS, compactHistory, brewTotal, buildBackup, planRestore, backupDue } from "./storage.js";
 import { GRINDERS, grinderSetting, kultraDial } from "./grinders.js";
 import { DRIPPERS, dripperName, normalizeRecipe, recipeWater, recipeLink, recipesFromHash, recipeFromCoaching, byDripper } from "./recipes.js";
@@ -32,7 +33,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-03 · guided pours";
+const APP_VERSION = "2026-12-03 · pour practice";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -179,6 +180,7 @@ function onWeight(p) {
     if (Math.abs(L.grams) < 0.5) state.zeroSeen = true;
     else if (state.zeroSeen && L.grams >= AUTOSTART_GRAMS) beginRecording(true);
   }
+  if (state.practice) practiceTick(L.grams);
   if (state.weigh) {
     state.weigh.samples.push({ at: performance.now(), g: L.grams });
     if (state.weigh.samples.length > 60) state.weigh.samples.shift();
@@ -218,6 +220,7 @@ function send(cmd, d1, d2) { state.link?.write(command(cmd, d1, d2)); }
 
 function startBrew() {
   endWeigh();
+  if (state.practice) finishPractice(true);
   primeAudio();
   state.guide = state.plan.length ? new PourGuide(state.plan) : null;
   state.guideNow = null; state.paceMem = {};
@@ -621,6 +624,7 @@ function render() {
     $("time").textContent = fmtTime(t);
     renderPace(t);
     if (state.weigh) renderWeigh();
+    if (state.practice) renderPractice();
     drawChart(rec, t);
   }
   requestAnimationFrame(render);
@@ -785,7 +789,7 @@ let keepAwakeTimer = null;
 function onConnected(link) {
   state.link = link;
   setStatus(`Connected to ${link.name}`);
-  for (const id of ["start", "tare", "reset", "smoothing", "weighBtn"]) $(id).disabled = false;
+  for (const id of ["start", "tare", "reset", "smoothing", "weighBtn", "practiceStart"]) $(id).disabled = false;
   state.batteryWarned = false;
   $("connect").classList.add("hidden"); $("demo").classList.add("hidden");
   $("disconnect").classList.remove("hidden");
@@ -797,8 +801,9 @@ function onDisconnected(msg) {
   clearInterval(keepAwakeTimer);
   if (state.rec) stopBrew();
   state.link = null; state.armed = false;
-  for (const id of ["start", "tare", "reset", "smoothing", "weighBtn"]) $(id).disabled = true;
+  for (const id of ["start", "tare", "reset", "smoothing", "weighBtn", "practiceStart"]) $(id).disabled = true;
   endWeigh();
+  if (state.practice) finishPractice(true);
   $("connect").classList.remove("hidden"); $("demo").classList.remove("hidden");
   $("disconnect").classList.add("hidden");
   toggleBrewButtons(false);
@@ -1367,6 +1372,101 @@ function guideHtml() {
         <span class="note">then pour to ${Math.round(s.to)} g (step ${s.i + 1} of ${n})</span></div>`;
 }
 
+// ------------------------------------------------------------------ pour practice (water only)
+const loadPractice = () => loadJson(PRACTICE_KEY, []);
+
+function startPractice() {
+  if (!state.link || state.rec || state.armed) return;
+  endWeigh(); primeAudio();
+  send(CMD.tare);
+  const drill = $("drill").value, now = performance.now();
+  state.practice = { drill, rate: Number($("drillRate").value), points: [], fired: new Set(), paceMem: {},
+    sd: drill === "stop" ? new StopDrill() : null,
+    // the pulse drill runs on a beat: 3-2-1 after the tare, then pulse 1; the others start on first water
+    t0: drill === "pulse" ? now + 4000 : null, since: now };
+  $("practiceStart").classList.add("hidden"); $("practiceStop").classList.remove("hidden");
+  $("practiceLive").classList.remove("hidden"); $("practiceResult").innerHTML = "";
+  state.dirty = true;
+}
+
+function practiceTick(g) {
+  const P = state.practice, now = performance.now();
+  if (now - P.since < 700) return; // the tare is still settling
+  if (P.t0 == null) { if (g >= 1) P.t0 = now; else return; }
+  const t = (now - P.t0) / 1000 * (state.link?.speed || 1);
+  const tones = $("tones").checked, fire = (key, ev) => { if (!P.fired.has(key)) { P.fired.add(key); if (tones) SOUNDS[ev](); } };
+  if (t >= 0) P.points.push({ t, g });
+  P.t = t;
+  if (P.drill === "steady") {
+    const r = paceTone(t, state.live.flowS, P.rate, P.paceMem);
+    if (r && tones) SOUNDS[r]();
+    if (t >= DRILLS.steady.durationS) finishPractice();
+  } else if (P.drill === "stop") {
+    P.stopState = P.sd.update(t, g);
+    if (P.stopState.done || t > 150) finishPractice();
+  } else {
+    const d = DRILLS.pulse;
+    for (let k = 0; k < d.count; k++) {
+      const at = k * d.everyS;
+      for (const n of [3, 2, 1]) if (t >= at - n && t < at - n + 1) fire(`${k}:${n}`, "tick");
+      if (t >= at && t < at + 1) fire(`${k}:go`, "go");
+    }
+    if (t >= d.count * d.everyS) finishPractice();
+  }
+}
+
+function renderPractice() {
+  const P = state.practice, el = $("practiceLive"), g = state.live.grams ?? 0, f = Math.max(0, state.live.flowS ?? 0);
+  if (P.t0 == null) { el.innerHTML = `<span class="big">Ready</span><span>Start pouring when you like: the drill starts with the first water.</span>`; return; }
+  const t = P.t ?? 0;
+  if (P.drill === "steady") {
+    const cl = f > POUR_FLOW ? rateClass(f, P.rate) : "";
+    el.innerHTML = `<div class="step"><span class="huge ${cl}">${f.toFixed(1)} g/s</span><span class="togo">target ${P.rate}</span>
+      <span class="note">${Math.max(0, DRILLS.steady.durationS - t).toFixed(0)} s left</span></div>`;
+  } else if (P.drill === "stop") {
+    const s = P.stopState || { target: DRILLS.stop.targets[0], stops: [] };
+    el.innerHTML = `<div class="step"><span class="huge">${s.target ? `Stop at ${s.target} g` : "Done"}</span><span class="togo">${g.toFixed(1)} g</span></div>
+      <span class="note">${s.stops.map((x) => `${x.target}: ${x.err >= 0 ? "+" : ""}${x.err.toFixed(1)} g`).join(" · ")}</span>`;
+  } else {
+    const d = DRILLS.pulse, k = Math.max(0, Math.min(d.count - 1, Math.floor(Math.max(0, t) / d.everyS)));
+    const next = (k + 1) * d.everyS, mark = (k + 1) * d.pulseG; // the marks assume 50 g pulses
+    el.innerHTML = t < 0 ? `<div class="step"><span class="huge">Get ready</span><span class="togo">${Math.ceil(-t)}</span></div>`
+      : `<div class="step"><span class="huge">Pulse ${k + 1}: to ${mark} g</span><span class="togo">${g.toFixed(0)} g</span>
+        <span class="note">${k + 1 < d.count ? `next in ${Math.ceil(next - t)} s` : `ends in ${Math.ceil(next - t)} s`}</span></div>`;
+  }
+}
+
+function finishPractice(cancelled = false) {
+  const P = state.practice;
+  state.practice = null;
+  $("practiceStart").classList.remove("hidden"); $("practiceStop").classList.add("hidden");
+  $("practiceLive").classList.add("hidden");
+  if (cancelled || !P?.points.length) { $("practiceResult").innerHTML = cancelled && P?.points.length ? `<p class="note">Stopped: not scored.</p>` : ""; return; }
+  const res = P.drill === "steady" ? scoreSteady(P.points, P.rate) : P.drill === "stop" ? scoreStops(P.sd.stops) : scorePulses(P.points, DRILLS.pulse);
+  if (!res) { $("practiceResult").innerHTML = `<p class="note">Not enough of a pour to score. Try again.</p>`; return; }
+  const detail = P.drill === "steady" ? `average ${res.avgRate} g/s, wobble ±${res.wobble} g/s`
+    : P.drill === "stop" ? P.sd.stops.map((x) => `${x.target} g: ${x.err >= 0 ? "+" : ""}${x.err.toFixed(1)}`).join(" · ")
+    : res.pulses.map((x, i) => `pulse ${i + 1}: ${x.delay >= 0 ? "+" : ""}${x.delay.toFixed(1)} s, ${x.added.toFixed(0)} g`).join(" · ");
+  const runs = loadPractice();
+  runs.unshift({ id: new Date().toISOString(), date: new Date().toISOString(), drill: P.drill, rate: P.drill === "steady" ? P.rate : null, score: res.score, detail });
+  store.set(PRACTICE_KEY, JSON.stringify(runs.slice(0, 300)));
+  const st = practiceStats(runs, P.drill);
+  $("practiceResult").innerHTML = `<div class="recipe-card"><div class="t">${escapeHtml(DRILLS[P.drill].title)}: <b>${res.score}</b>/100
+    ${st.runs > 1 && res.score >= st.best ? " · new best!" : ""}</div><div class="note">${escapeHtml(detail)}</div><div>${escapeHtml(res.tip)}</div></div>`;
+  renderPracticeStats();
+}
+
+function renderPracticeStats() {
+  const runs = loadPractice();
+  $("practiceBadge").textContent = runs.length ? `· ${runs.length} runs` : "";
+  $("drillHow").textContent = DRILLS[$("drill").value].how;
+  $("drillRateWrap").classList.toggle("hidden", $("drill").value !== "steady");
+  $("practiceStats").innerHTML = Object.keys(DRILLS).map((k) => {
+    const s = practiceStats(runs, k);
+    return s ? `${escapeHtml(DRILLS[k].title)}: last ${s.last}, best ${s.best}, average of last 5: ${s.avg5}${s.trend != null ? ` (${s.trend >= 0 ? "+" : ""}${s.trend} vs the 5 before)` : ""} · ${s.runs} runs` : "";
+  }).filter(Boolean).join("<br>");
+}
+
 // ------------------------------------------------------------------ weighing the dose
 function startWeigh() {
   if (!state.link || state.rec || state.armed) return;
@@ -1870,6 +1970,10 @@ $("start").onclick = startBrew;
 $("stop").onclick = stopBrew;
 $("dry").onclick = markDry;
 $("tare").onclick = () => send(CMD.tare);
+$("practiceStart").onclick = startPractice;
+$("practiceStop").onclick = () => finishPractice(state.practice?.drill !== "stop" || !state.practice?.sd?.stops.length);
+$("drill").onchange = renderPracticeStats;
+renderPracticeStats();
 $("weighBtn").onclick = () => (state.weigh ? endWeigh() : startWeigh());
 $("dose").addEventListener("change", () => { if (Number($("dose").value) > 0) { state.myDose = Number($("dose").value); saveSettings(); } });
 $("backupBtn").onclick = backupAll;

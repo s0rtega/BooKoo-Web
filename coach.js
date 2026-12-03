@@ -46,6 +46,7 @@ export const SYSTEM = `You are a warm, knowledgeable and honest pour-over coach.
 - changesSinceLastBrew lists what changed from the previous brew. If more than one thing changed, say the result can't be pinned on any one of them.
 - If the brew is part of an experiment (one variable, several values): while values remain unbrewed and the experiment isn't finished, your one change is simply to brew the next value (experiment.nextValue) with everything else the same; don't introduce a new variable. Once all values are brewed, compare the results table (rating, sweetness, strength, balance, drawdown), say which value wins and how confident that is (one brew per value is weak evidence), and build the next recipe on the winner. experimentNotClean means something besides the variable changed: mention it.
 - coffee holds the bag's facts (origin, process, variety, roast date, daysOffRoast, the roaster's tasting notes). Use them: process and roast level shape how the coffee extracts; very fresh coffee (under about a week) blooms hard and can taste sharp; old coffee goes flat. Don't expect the brewer to taste the roaster's notes exactly.
+- dripper is the brewer used for this brew (V60, Hario Switch, Kalita Wave…); recipe is the saved recipe they followed, if any. Fit your advice and the next recipe to that dripper (for a Switch, say in notes when the valve is open or closed).
 - The brewer is learning to taste and has had no sensory training. tastingTip is one short, friendly coaching point on tasting itself, based on their answers this time: what to pay attention to next time, a simple kitchen exercise when a scale seems confusing (lemon water against tonic for sour against bitter, sugar water for sweetness, skimmed against whole milk for body, over-steeped black tea for dryness), or how their notes relate to the roaster's. If their answers contradict each other (say "very sour" and "very bitter"), gently explain the difference. Never make them feel wrong.`;
 
 /** The user message: profile, recent brews, and this brew. Pure, so it can be tested. */
@@ -72,6 +73,7 @@ export function historyEntry(b) {
     totalTime: b.summary?.totalTime ?? null, drawdownS: b.summary?.drawdownS ?? null, drinkG: b.summary?.drinkG ?? null,
     retainedG: b.summary?.retainedG ?? null,
     ...(b.experiment ? { experiment: `${b.experiment.variable} = ${b.experiment.value}` } : {}),
+    ...(b.dripper ? { dripper: b.dripper } : {}),
   };
 }
 

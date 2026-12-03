@@ -6,6 +6,7 @@ import { analyseBrew, brewSummary, BAND, LIFT_DROP } from "./analysis.js";
 import { coachBrew, historyEntry, readBeanLabel } from "./coach.js";
 import { COFFEE_FIELDS, daysOffRoast, restNote, coffeeTitle, coffeeStats, coffeeForCoach, mergeLabel } from "./coffees.js";
 import { TASTING_STEPS, FLAVOUR_GROUPS, TRAINING } from "./tasting.js";
+import { DRIPPERS, dripperName, normalizeRecipe, recipeWater, recipeLink, recipesFromHash, recipeFromCoaching, byDripper } from "./recipes.js";
 import { SENSORY, VARIABLES, sensoryWords, parseValues, diffBrews, describeChanges,
   experimentWarnings, nextValue, experimentRows, resummarise } from "./brewlog.js";
 
@@ -16,6 +17,7 @@ const KEY_KEY = "pourover-coach-api-key";
 const PROFILE_KEY = "pourover-coach-profile";
 const EXP_KEY = "pourover-coach-experiment";
 const COFFEES_KEY = "pourover-coach-coffees";
+const RECIPES_KEY = "pourover-coach-recipes";
 const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); return true; } catch { return false; } },
@@ -24,7 +26,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-03 · coffee lists";
+const APP_VERSION = "2026-12-03 · recipes";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -214,6 +216,7 @@ function beginRecording(fromWater) {
     points: [], events: [], name: $("name").value.trim(), dose: Number($("dose").value) || null,
     planText: $("plan").value.trim(), scale: state.link?.name || "", targetRate: state.targetRate,
     coffeeId: $("coffeeSel").value || null,
+    dripper: $("dripper").value || null, recipeId: state.recipeId || null,
     dripperG: Number($("dripperG").value) > 0 ? Number($("dripperG").value) : null, dryAt: null,
     experiment: state.exp && !state.exp.done && state.expValue != null
       ? { id: state.exp.id, variable: state.exp.variable, value: state.expValue } : null,
@@ -346,6 +349,8 @@ function addHistory(rec) {
   entry.dripperG = rec.dripperG ?? null;
   entry.experiment = rec.experiment || null;
   entry.coffeeId = rec.coffeeId || null;
+  entry.dripper = rec.dripper || null;
+  entry.recipeId = rec.recipeId || null;
   if (rec.coffeeId) { // the first brew of a sealed bag opens it
     const list = loadCoffees(), c = list.find((x) => x.id === rec.coffeeId);
     if (c && c.status === "sealed") { c.status = "open"; c.opened = rec.startedAt.slice(0, 10); saveCoffees(list); }
@@ -588,6 +593,7 @@ function saveSettings() {
   const last = state.plan.at(-1);
   $("ratio").value = last ? `${last.g} g${dose ? ` · 1:${(last.g / dose).toFixed(1)}` : ""}` : "";
   store.set(SETTINGS_KEY, JSON.stringify({ plan: $("plan").value, dose: $("dose").value,
+    dripper: $("dripper").value || state.savedDripper || "v60", recipeId: state.recipeId || null,
     name: $("name").value, coffeeId: $("coffeeSel").value || state.savedCoffeeId || "", autostart: $("autostart").checked, cues: state.cues, speakCues: $("speakCues").checked,
     targetRate: $("targetRate").value, dripperG: $("dripperG").value }));
   renderCueList();
@@ -606,6 +612,8 @@ function loadSettings() {
       if (s.targetRate) $("targetRate").value = s.targetRate;
       if (s.dripperG) $("dripperG").value = s.dripperG;
       state.savedCoffeeId = s.coffeeId || "";
+      state.savedDripper = s.dripper || "v60";
+      state.recipeId = s.recipeId || null;
       $("speakCues").checked = s.speakCues !== false;
     }
   } catch { /* defaults */ }
@@ -910,7 +918,9 @@ async function runCoach() {
     changesSinceLastBrew: describeChanges(changes || []) || "nothing recorded",
     ...(expWarn?.length ? { experimentNotClean: describeChanges(expWarn) } : {}),
     experiment: experimentForCoach(entry),
-    coffee: coffeeForCoach(loadCoffees().find((c) => c.id === entry.coffeeId)) };
+    coffee: coffeeForCoach(loadCoffees().find((c) => c.id === entry.coffeeId)),
+    dripper: dripperName(entry.dripper || "v60"),
+    recipe: loadRecipes().find((r) => r.id === entry.recipeId)?.name || null };
   coachCtl = new AbortController();
   $("coachBtn").disabled = true; $("coachStop").classList.remove("hidden");
   st.textContent = "Coaching… this usually takes under a minute.";
@@ -985,6 +995,7 @@ function renderCoaching(c, past) {
     ${c.tastingTip ? `<div><h3>🎓 Tasting tip</h3><p style="margin:0">${e(c.tastingTip)}</p></div>` : ""}
     ${c.filmNext ? `<p class="note">Film next time: ${e(c.filmNext)}</p>` : ""}
     <div class="controls"><button id="useRecipe" class="primary">Use this recipe for my next brew</button>
+      <button id="saveCoachRecipe">Save to My recipes</button>
       <span class="status" id="useStatus"></span></div>
   </div>`;
   out.classList.remove("hidden");
@@ -994,10 +1005,196 @@ function renderCoaching(c, past) {
     if (nr.pourRateGs > 0) $("targetRate").value = nr.pourRateGs;
     state.cues = (c.cues || []).filter((q) => Number.isFinite(parseTime(q.at)) && q.say)
       .sort((a, b) => parseTime(a.at) - parseTime(b.at));
-    saveSettings();
+    state.recipeId = null;
+    saveSettings(); renderRecipeLoaded();
     $("useStatus").textContent = `Plan${state.cues.length ? " and cues" : ""} loaded${nr.grind ? `. Set the grinder to ${nr.grind}` : ""}${nr.waterC ? ` and the kettle to ${nr.waterC} °C` : ""}.`;
   };
+  $("saveCoachRecipe").onclick = () => {
+    const entry = loadHistory().find((b) => (b.id || b.date) === state.lastId);
+    try {
+      const r = recipeFromCoaching(c, { dripper: entry?.dripper || $("dripper").value, coffeeName: entry?.taste?.coffee || "" });
+      if (entry?.coffeeId) r.coffeeId = entry.coffeeId;
+      const n = addRecipes([r]);
+      $("useStatus").textContent = n ? `Saved to My recipes as “${r.name}”.` : "Already in My recipes.";
+    } catch (err) { $("useStatus").textContent = err.message; }
+  };
   if (past) $("coachStatus").textContent = "";
+}
+
+// ------------------------------------------------------------------ recipe library
+function loadRecipes() {
+  try { return (JSON.parse(store.get(RECIPES_KEY)) || []).filter((r) => r && r.plan); } catch { return []; }
+}
+function saveRecipes(list) { return store.set(RECIPES_KEY, JSON.stringify(list)); }
+
+const sameRecipe = (a, b) => a.name === b.name && a.dripper === b.dripper && a.plan === b.plan && a.doseG === b.doseG;
+
+/** Add recipes, skipping exact duplicates. Returns how many were new. */
+function addRecipes(rs) {
+  const list = loadRecipes();
+  let added = 0;
+  for (const r of rs) if (!list.some((x) => sameRecipe(x, r))) { list.unshift(r); added++; }
+  saveRecipes(list);
+  renderRecipes();
+  return added;
+}
+
+/** Load a recipe into the brew settings. */
+function useRecipe(r) {
+  $("plan").value = r.plan;
+  if (r.doseG) $("dose").value = r.doseG;
+  $("targetRate").value = r.pourRateGs || "";
+  $("dripper").value = r.dripper;
+  state.cues = [...(r.cues || [])].sort((a, b) => parseTime(a.at) - parseTime(b.at));
+  state.recipeId = r.id;
+  saveSettings();
+  renderRecipeLoaded();
+  renderRecipes();
+}
+
+function renderRecipeLoaded() {
+  const r = loadRecipes().find((x) => x.id === state.recipeId);
+  const changed = r && (r.plan !== $("plan").value.trim() || (r.doseG && r.doseG !== Number($("dose").value)));
+  $("recipeLoaded").innerHTML = r
+    ? `Recipe: <b>${escapeHtml(r.name)}</b>${changed ? " (edited)" : ""}${r.grind ? ` · grind ${escapeHtml(r.grind)}` : ""}${r.waterC ? ` · ${r.waterC} °C` : ""}`
+    : "Load a saved recipe from <i>My recipes</i>.";
+}
+
+function recipeSummary(r) {
+  const w = recipeWater(r);
+  return [r.doseG && w ? `${r.doseG} g → ${w.waterG} g (1:${w.ratio})` : w ? `${w.waterG} g water` : "",
+    r.grind && `grind ${r.grind}`, r.waterC && `${r.waterC} °C`, r.pourRateGs && `${r.pourRateGs} g/s`,
+    w && `pouring ends ${fmtTime(w.timeS).slice(0, -2)}`].filter(Boolean).join(" · ");
+}
+
+function renderRecipes() {
+  const list = loadRecipes(), e = escapeHtml;
+  const filter = $("recipeFilter").value || "all";
+  const counts = Object.fromEntries(DRIPPERS.map(([k]) => [k, list.filter((r) => r.dripper === k).length]));
+  $("recipeFilter").innerHTML = `<option value="all">All drippers (${list.length})</option>` + DRIPPERS.filter(([k]) => counts[k])
+    .map(([k, n]) => `<option value="${k}"${k === filter ? " selected" : ""}>${n} (${counts[k]})</option>`).join("");
+  if (filter !== "all" && !counts[filter]) $("recipeFilter").value = "all";
+  $("recipesBadge").textContent = list.length ? `· ${list.length}` : "";
+  const groups = byDripper(list).filter((g) => $("recipeFilter").value === "all" || g.key === $("recipeFilter").value);
+  $("recipeList").innerHTML = groups.length ? groups.map((g) => `<div class="dripper-h">${e(g.name)}</div>` + g.recipes.map((r) =>
+    `<div class="recipe-card ${r.id === state.recipeId ? "current" : ""}"><div class="t">${e(r.name)}</div>
+      <div class="note">${e(recipeSummary(r))}</div>
+      <div class="plan-text">${e(r.plan)}</div>
+      ${r.notes ? `<div>${e(r.notes)}</div>` : ""}
+      ${r.cues?.length ? `<div class="note">${r.cues.length} spoken cue${r.cues.length > 1 ? "s" : ""}</div>` : ""}
+      ${r.source ? `<div class="note">From: ${e(r.source)}</div>` : ""}
+      <div class="acts"><button data-act="use" data-id="${e(r.id)}" class="primary">Use</button>
+        <button data-act="share" data-id="${e(r.id)}">Share</button><button data-act="edit" data-id="${e(r.id)}">Edit</button>
+        <button data-act="del" data-id="${e(r.id)}" title="Delete">✕</button></div></div>`).join("")).join("")
+    : `<p class="note" style="margin:0">No recipes yet. Save the one you brew, save a coaching's next recipe, or open a recipe link.</p>`;
+}
+
+function showRecipeForm(r, isNew) {
+  const f = $("recipeForm"), e = escapeHtml;
+  f.innerHTML = `<div class="grid4">
+      <label style="grid-column:1/-1">Name <input type="text" id="rfName" value="${e(r.name || "")}" placeholder="e.g. 4:6 method, sweet light roast"></label>
+      <label>Dripper <select id="rfDripper">${DRIPPERS.map(([k, n]) => `<option value="${k}"${k === r.dripper ? " selected" : ""}>${n}</option>`).join("")}</select></label>
+      <label>Dose (g) <input type="number" id="rfDose" step="0.1" value="${r.doseG ?? ""}"></label>
+      <label>Grind <input type="text" id="rfGrind" value="${e(r.grind || "")}" placeholder="7.3"></label>
+      <label>Water °C <input type="number" id="rfTemp" step="0.5" value="${r.waterC ?? ""}"></label>
+      <label>Pour rate (g/s) <input type="number" id="rfRate" step="0.5" value="${r.pourRateGs ?? ""}" placeholder="none"></label>
+      <label style="grid-column:1/-1">Plan <input type="text" id="rfPlan" value="${e(r.plan || "")}"></label>
+      <label style="grid-column:1/-1">Notes (technique: swirls, pour pattern, Switch open/closed…)
+        <textarea id="rfNotes" rows="3">${e(r.notes || "")}</textarea></label></div>
+    <div class="controls"><button id="rfSave" class="primary">${isNew ? "Save recipe" : "Save changes"}</button><button id="rfCancel">Cancel</button></div>`;
+  f.classList.remove("hidden");
+  f.scrollIntoView({ behavior: "smooth", block: "center" });
+  $("rfCancel").onclick = () => { f.classList.add("hidden"); f.innerHTML = ""; };
+  $("rfSave").onclick = () => {
+    let rec;
+    try {
+      rec = normalizeRecipe({ ...r, name: $("rfName").value, dripper: $("rfDripper").value, doseG: $("rfDose").value, grind: $("rfGrind").value,
+        waterC: $("rfTemp").value, pourRateGs: $("rfRate").value, plan: $("rfPlan").value, notes: $("rfNotes").value });
+    } catch (err) { $("recipeStatus").textContent = err.message; return; }
+    const list = loadRecipes();
+    const i = list.findIndex((x) => x.id === rec.id);
+    if (i >= 0) list[i] = rec; else list.unshift(rec);
+    saveRecipes(list);
+    f.classList.add("hidden"); f.innerHTML = "";
+    $("recipeStatus").textContent = `Saved “${rec.name}”.`;
+    if (isNew) state.recipeId = rec.id;
+    renderRecipes(); renderRecipeLoaded();
+  };
+}
+
+async function shareRecipe(r) {
+  const url = recipeLink(r, location.origin + location.pathname);
+  try {
+    if (navigator.share) { await navigator.share({ title: r.name, text: `Pour-over recipe: ${r.name}`, url }); return; }
+  } catch (err) { if (err?.name === "AbortError") return; }
+  try { await navigator.clipboard.writeText(url); $("recipeStatus").textContent = "Link copied. Paste it anywhere to share."; }
+  catch { $("recipeStatus").innerHTML = `Copy this link: <input type="text" readonly value="${escapeHtml(url)}" onclick="this.select()">`; }
+}
+
+/** A link ending in #recipe=… : show what it contains and let the brewer add it. */
+function handleRecipeLink() {
+  let rs;
+  try { rs = recipesFromHash(location.hash); } catch (err) { rs = null; showImport(null, err.message); }
+  if (rs === null || rs.length) history.replaceState(null, "", location.pathname + location.search);
+  if (rs?.length) showImport(rs);
+}
+
+function showImport(rs, error) {
+  const box = $("recipeImport"), e = escapeHtml;
+  box.classList.remove("hidden");
+  if (!rs) {
+    box.innerHTML = `<b class="err">Recipe link not added</b><span>${e(error)}</span><div class="controls"><button id="riClose">OK</button></div>`;
+    $("riClose").onclick = () => box.classList.add("hidden");
+    return;
+  }
+  const known = loadRecipes();
+  box.innerHTML = `<h3 style="margin:0">${rs.length > 1 ? `${rs.length} recipes` : "A recipe"} from a link</h3>
+    ${rs.map((r) => `<div class="recipe-card"><div class="t">${e(r.name)} <span class="note">· ${e(dripperName(r.dripper))}</span></div>
+      <div class="note">${e(recipeSummary(r))}</div><div class="plan-text">${e(r.plan)}</div>
+      ${r.notes ? `<div>${e(r.notes)}</div>` : ""}${r.source ? `<div class="note">From: ${e(r.source)}</div>` : ""}
+      ${known.some((x) => sameRecipe(x, r)) ? `<div class="note">Already in My recipes.</div>` : ""}</div>`).join("")}
+    <div class="controls"><button id="riUse" class="primary">${rs.length > 1 ? "Add all, use the first" : "Add and use for my next brew"}</button>
+      <button id="riAdd">Just add</button><button id="riNo">Ignore</button></div>`;
+  const done = (msg) => { box.innerHTML = `<span>${e(msg)}</span>`; setTimeout(() => box.classList.add("hidden"), 4000); };
+  $("riAdd").onclick = () => { const n = addRecipes(rs); done(n ? `Added ${n} to My recipes.` : "Already in My recipes."); };
+  $("riUse").onclick = () => {
+    addRecipes(rs);
+    const r = loadRecipes().find((x) => sameRecipe(x, rs[0]));
+    useRecipe(r);
+    done(`Loaded “${r.name}”.${r.grind ? ` Set the grinder to ${r.grind}` : ""}${r.waterC ? ` and the kettle to ${r.waterC} °C` : ""}.`);
+  };
+  $("riNo").onclick = () => box.classList.add("hidden");
+}
+
+function initRecipes() {
+  const opts = DRIPPERS.map(([k, n]) => `<option value="${k}">${n}</option>`).join("");
+  $("dripper").innerHTML = opts;
+  $("dripper").value = state.savedDripper || "v60";
+  $("dripper").onchange = saveSettings;
+  $("recipeFilter").onchange = renderRecipes;
+  $("saveRecipe").onclick = () => {
+    let draft;
+    try {
+      draft = normalizeRecipe({ id: null, name: "", dripper: $("dripper").value, plan: $("plan").value, doseG: $("dose").value,
+        pourRateGs: $("targetRate").value, cues: state.cues, source: "Saved from my brew" });
+    } catch (err) { $("recipeStatus").textContent = err.message; return; }
+    const last = loadHistory()[0]?.taste;
+    showRecipeForm({ ...draft, name: "", grind: last?.grind || "", waterC: last?.waterC ?? null }, true);
+  };
+  $("recipeList").onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    const list = loadRecipes(), r = list.find((x) => x.id === b.dataset.id); if (!r) return;
+    const act = b.dataset.act;
+    if (act === "use") { useRecipe(r); $("recipeStatus").textContent = `Loaded “${r.name}”.${r.grind ? ` Set the grinder to ${r.grind}` : ""}${r.waterC ? ` and the kettle to ${r.waterC} °C` : ""}.`; $("plan").scrollIntoView({ behavior: "smooth", block: "center" }); }
+    if (act === "share") shareRecipe(r);
+    if (act === "edit") showRecipeForm(r, false);
+    if (act === "del" && confirm(`Delete the recipe “${r.name}”?`)) { list.splice(list.indexOf(r), 1); saveRecipes(list); renderRecipes(); renderRecipeLoaded(); }
+  };
+  $("plan").addEventListener("input", renderRecipeLoaded);
+  renderRecipes();
+  renderRecipeLoaded();
+  handleRecipeLink();
+  window.addEventListener("hashchange", handleRecipeLink);
 }
 
 // ------------------------------------------------------------------ beans library
@@ -1268,6 +1465,7 @@ initCoach();
 renderExperiment();
 initBeans();
 initGuide();
+initRecipes();
 $("ver").textContent = `Version ${APP_VERSION}`;
 $("expPanel").addEventListener("toggle", () => { if ($("expPanel").open && !state.exp) renderExperiment(); });
 // the steps start open until you've recorded a few brews; your open/closed choice is remembered

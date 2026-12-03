@@ -105,6 +105,13 @@
   .train { display: grid; gap: 10px; }
   .train div { border-top: 1px solid var(--line); padding-top: 8px; }
   .steps { margin: 8px 0 0; padding-left: 1.3em; display: grid; gap: 6px; }
+  .recipe-card { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 3px; }
+  .recipe-card .t { font-weight: 600; }
+  .recipe-card .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .recipe-card .acts button { padding: 4px 10px; font-size: 13px; }
+  .recipe-card.current { border-color: var(--accent); }
+  .dripper-h { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin: 6px 0 0; }
+  #recipeImport { border-color: var(--accent); }
   .exp-table { font-size: 13px; } .exp-table td, .exp-table th { padding: 6px 3px; }
   select { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); width: 100%; }
 </style>
@@ -125,6 +132,8 @@
     <code>localhost</code>. On iPhone, Safari has no Web Bluetooth; a browser such as Bluefy does.
     The Demo button works everywhere.
   </div>
+
+  <section class="panel hidden stack" id="recipeImport"></section>
 
   <section class="panel">
     <details id="howTo">
@@ -182,6 +191,8 @@
     <label class="wide hidden" id="coffeeSelWrap">Coffee <select id="coffeeSel"><option value="">– choose a coffee –</option></select>
       <span class="note">Not in the list? Add it in <i>My coffees</i> below.</span></label>
     <div class="wide note hidden" id="coffeeInfo"></div>
+    <label>Dripper <select id="dripper"></select></label>
+    <span class="note" style="align-self:end" id="recipeLoaded">Load a saved recipe from <i>My recipes</i>.</span>
     <label class="wide" id="nameWrap">Coffee <input type="text" id="name" placeholder="e.g. Ethiopia Guji">
       <span class="note">Add your bags in <i>My coffees</i> below to pick them from a list instead.</span></label>
     <label class="wide">Plan (time = cumulative grams)
@@ -211,6 +222,23 @@
         <div id="beanList" class="beans"></div>
         <div class="controls"><button id="dlBeans">Download my coffees (.json)</button></div>
         <p class="note" style="margin:0">Upload that file to Claude Code to add them to your coffee database there.</p>
+      </div>
+    </details>
+  </section>
+
+  <section class="panel">
+    <details id="recipesPanel">
+      <summary>My recipes <span class="note" id="recipesBadge"></span></summary>
+      <div class="stack" style="margin-top:10px">
+        <div class="grid4">
+          <label>Show <select id="recipeFilter"></select></label>
+        </div>
+        <div id="recipeList" class="stack"></div>
+        <div class="controls"><button id="saveRecipe">Save the current recipe</button></div>
+        <span class="status" id="recipeStatus"></span>
+        <div id="recipeForm" class="hidden stack"></div>
+        <p class="note" style="margin:0">Recipes also arrive as links: tap a link from Claude Code (or from a friend) and it's added here.
+          <i>Share</i> makes a link for any recipe.</p>
       </div>
     </details>
   </section>

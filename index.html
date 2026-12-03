@@ -87,6 +87,22 @@
   .warnbox b { color: var(--warn); }
   .exp-head { font-weight: 600; }
   .best td { font-weight: 700; }
+  .guide { border: 1px solid var(--accent); border-radius: 12px; padding: 12px; display: grid; gap: 8px; }
+  .guide .step { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  .guide .title { font-size: 18px; font-weight: 700; }
+  .guide .tip { font-size: 13px; color: var(--muted); border-left: 3px solid var(--line); padding-left: 8px; }
+  #tasteArea.guiding [data-step]:not(.active), #tasteArea.guiding .free { display: none; }
+  .tag-group { display: grid; gap: 3px; margin-bottom: 6px; }
+  .tag-group > button.group { justify-self: start; font-weight: 600; }
+  .beans { display: grid; gap: 8px; }
+  .bean { display: grid; grid-template-columns: 64px 1fr; gap: 10px; align-items: start; border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+  .bean img, .bean .noimg { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; background: var(--bg); }
+  .bean .t { font-weight: 600; }
+  .bean .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .bean .acts button { padding: 4px 10px; font-size: 13px; }
+  .bean.finished { opacity: .6; }
+  .train { display: grid; gap: 10px; }
+  .train div { border-top: 1px solid var(--line); padding-top: 8px; }
   .exp-table { font-size: 13px; } .exp-table td, .exp-table th { padding: 6px 3px; }
   select { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); width: 100%; }
 </style>
@@ -141,6 +157,8 @@
   </section>
 
   <section class="panel recipe">
+    <label class="wide">Coffee from my beans <select id="coffeeSel"><option value="">–</option></select></label>
+    <div class="wide note hidden" id="coffeeInfo"></div>
     <label class="wide">Coffee / note <input type="text" id="name" placeholder="e.g. Ethiopia Guji, V60, 7.3"></label>
     <label class="wide">Plan (time = cumulative grams)
       <input type="text" id="plan" value="0:45=45,1:15=120,1:45=180,2:15=230,3:30=300"></label>
@@ -155,6 +173,26 @@
   </section>
 
   <section class="panel">
+    <details id="beansPanel">
+      <summary>My coffees <span class="note" id="beansBadge"></span></summary>
+      <div class="stack" style="margin-top:10px">
+        <div class="controls">
+          <button id="beanPhotoBtn" class="primary">📷 Add a coffee from photos</button>
+          <button id="beanManual">Add by hand</button>
+          <input type="file" id="beanPhoto" accept="image/*" multiple class="hidden">
+        </div>
+        <p class="note" style="margin:0">Photograph the front and the back of the bag (you can pick both at once). Claude reads the label
+          and fills in the details for you to check. Photos stay on this phone, as small thumbnails.</p>
+        <span class="status" id="beanStatus"></span>
+        <div id="beanForm" class="hidden stack"></div>
+        <div id="beanList" class="beans"></div>
+        <div class="controls"><button id="dlBeans">Download my coffees (.json)</button></div>
+        <p class="note" style="margin:0">Upload that file to Claude Code to add them to your coffee database there.</p>
+      </div>
+    </details>
+  </section>
+
+  <section class="panel">
     <details id="expPanel">
       <summary>Dial-in experiment <span class="note" id="expBadge"></span></summary>
       <div class="stack" style="margin-top:10px" id="expBody"></div>
@@ -166,20 +204,27 @@
     <div id="summary"></div>
 
     <h3 style="margin-top:6px">How did it taste?</h3>
+    <div class="controls"><button id="guideBtn" class="primary">🎓 Guide me through tasting</button>
+      <span class="note" style="align-self:center">New to tasting? It takes you one question at a time.</span></div>
+    <div id="tasteArea" class="stack">
+    <div id="guide" class="guide hidden"></div>
+    <div data-step="rating" class="stack" style="gap:4px">
     <div class="rating" id="rating" role="group" aria-label="Rating out of 10"></div>
     <div class="note" style="display:flex;justify-content:space-between"><span>1 · undrinkable</span><span>10 · best ever</span></div>
+    </div>
     <div class="scales" id="sensory"></div>
-    <div class="scale"><span class="name">Flavours you noticed</span><div class="tags" id="tags"></div></div>
-    <label>Taste notes (tap the keyboard's mic to dictate)
+    <div class="scale" data-step="tags"><span class="name">Flavours you noticed <span class="note">(start broad: tap a group, then a flavour if you're sure)</span></span><div id="tags"></div></div>
+    <label data-step="rating">Taste notes (tap the keyboard's mic to dictate)
       <textarea id="tasteNotes" rows="3" placeholder="Sweet? Sour? Bitter, dry, hollow, muddy? Body, aftertaste…"></textarea></label>
-    <div class="grid4">
+    <div class="grid4 free">
       <label>Coffee <input type="text" id="tCoffee" placeholder="Ethiopia Guji"></label>
       <label>Grind <input type="text" id="tGrind" placeholder="7.3"></label>
       <label>Water °C <input type="number" id="tTemp" placeholder="93" step="0.5"></label>
       <label>Drink weight (g) <input type="number" id="tDrink" placeholder="auto" step="0.1"></label>
     </div>
-    <div id="changes" class="hidden"></div>
-    <label>Anything you did differently? <input type="text" id="tChanged" placeholder="e.g. bigger bloom, swirled at the end"></label>
+    <div id="changes" class="hidden free"></div>
+    <label class="free">Anything you did differently? <input type="text" id="tChanged" placeholder="e.g. bigger bloom, swirled at the end"></label>
+    </div>
     <div class="controls">
       <button id="coachBtn" class="primary">Coach this brew</button>
       <button id="saveTaste">Save tasting only</button>
@@ -195,6 +240,13 @@
         <button id="dlCsv">Download .csv</button>
       </div>
       <p class="note">The .json includes your rating, notes and coaching. Upload it to Claude Code with a brew video for a deeper review.</p>
+    </details>
+  </section>
+
+  <section class="panel">
+    <details id="school">
+      <summary>Tasting school <span class="note">· exercises to train your palate at home</span></summary>
+      <div class="train" id="training" style="margin-top:10px"></div>
     </details>
   </section>
 

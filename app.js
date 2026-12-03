@@ -3,8 +3,10 @@ import {
   parsePlan, parseTime, pacing, fmtTime, toExportJson, toCsv, exportFileName,
 } from "./protocol.js";
 import { analyseBrew, brewSummary, BAND, LIFT_DROP } from "./analysis.js";
-import { coachBrew, historyEntry } from "./coach.js";
-import { SENSORY, FLAVOUR_TAGS, VARIABLES, sensoryWords, parseValues, diffBrews, describeChanges,
+import { coachBrew, historyEntry, readBeanLabel } from "./coach.js";
+import { COFFEE_FIELDS, daysOffRoast, restNote, coffeeTitle, coffeeStats, coffeeForCoach, mergeLabel } from "./coffees.js";
+import { TASTING_STEPS, FLAVOUR_GROUPS, TRAINING } from "./tasting.js";
+import { SENSORY, VARIABLES, sensoryWords, parseValues, diffBrews, describeChanges,
   experimentWarnings, nextValue, experimentRows, resummarise } from "./brewlog.js";
 
 const $ = (id) => document.getElementById(id);
@@ -13,6 +15,7 @@ const SETTINGS_KEY = "pourover-coach-settings";
 const KEY_KEY = "pourover-coach-api-key";
 const PROFILE_KEY = "pourover-coach-profile";
 const EXP_KEY = "pourover-coach-experiment";
+const COFFEES_KEY = "pourover-coach-coffees";
 const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); return true; } catch { return false; } },
@@ -209,6 +212,7 @@ function beginRecording(fromWater) {
     startedAt: new Date().toISOString(), t0: performance.now(), speed: state.link?.speed || 1,
     points: [], events: [], name: $("name").value.trim(), dose: Number($("dose").value) || null,
     planText: $("plan").value.trim(), scale: state.link?.name || "", targetRate: state.targetRate,
+    coffeeId: $("coffeeSel").value || null,
     dripperG: Number($("dripperG").value) > 0 ? Number($("dripperG").value) : null, dryAt: null,
     experiment: state.exp && !state.exp.done && state.expValue != null
       ? { id: state.exp.id, variable: state.exp.variable, value: state.expValue } : null,
@@ -338,6 +342,11 @@ function addHistory(rec) {
   entry.dryAt = rec.dryAt ?? null;
   entry.dripperG = rec.dripperG ?? null;
   entry.experiment = rec.experiment || null;
+  entry.coffeeId = rec.coffeeId || null;
+  if (rec.coffeeId) { // the first brew of a sealed bag opens it
+    const list = loadCoffees(), c = list.find((x) => x.id === rec.coffeeId);
+    if (c && c.status === "sealed") { c.status = "open"; c.opened = rec.startedAt.slice(0, 10); saveCoffees(list); }
+  }
   entry.summary = brewSummary(analyseBrew(rec.points, analyseOpts(rec)));
   h.unshift(entry);
   saveHistory(h);
@@ -356,6 +365,7 @@ function updateHistory(id, patch) {
 }
 
 function renderHistory() {
+  renderBeans(); renderCoffeeInfo(); // ratings and best recipes per coffee follow the history
   const h = loadHistory();
   $("history").innerHTML = h.length ? h.map((b, i) => {
     const total = Math.max(0, ...b.points.map((p) => p.weight));
@@ -575,7 +585,7 @@ function saveSettings() {
   const last = state.plan.at(-1);
   $("ratio").value = last ? `${last.g} g${dose ? ` · 1:${(last.g / dose).toFixed(1)}` : ""}` : "";
   store.set(SETTINGS_KEY, JSON.stringify({ plan: $("plan").value, dose: $("dose").value,
-    name: $("name").value, autostart: $("autostart").checked, cues: state.cues, speakCues: $("speakCues").checked,
+    name: $("name").value, coffeeId: $("coffeeSel").value || state.savedCoffeeId || "", autostart: $("autostart").checked, cues: state.cues, speakCues: $("speakCues").checked,
     targetRate: $("targetRate").value, dripperG: $("dripperG").value }));
   renderCueList();
   state.dirty = true;
@@ -592,6 +602,7 @@ function loadSettings() {
       if (Array.isArray(s.cues)) state.cues = s.cues;
       if (s.targetRate) $("targetRate").value = s.targetRate;
       if (s.dripperG) $("dripperG").value = s.dripperG;
+      state.savedCoffeeId = s.coffeeId || "";
       $("speakCues").checked = s.speakCues !== false;
     }
   } catch { /* defaults */ }
@@ -679,7 +690,7 @@ function initCoach() {
 
 // ------------------------------------------------------------------ tasting form
 function buildTastingForm() {
-  $("sensory").innerHTML = SENSORY.map((sc) => `<div class="scale"><span class="name">${sc.label}</span>
+  $("sensory").innerHTML = SENSORY.map((sc) => `<div class="scale" data-step="${sc.key}"><span class="name">${sc.label}</span>
     <div class="seg" data-key="${sc.key}">${sc.values.map((v, i) =>
       `<button type="button" data-v="${v}" aria-pressed="false">${sc.words[i]}</button>`).join("")}</div></div>`).join("");
   $("sensory").onclick = (e) => {
@@ -688,10 +699,12 @@ function buildTastingForm() {
     if (state.sensory[key] === v) delete state.sensory[key]; else state.sensory[key] = v; // tap again to clear
     paintTasting();
   };
-  $("tags").innerHTML = FLAVOUR_TAGS.map((t) => `<button type="button" aria-pressed="false">${t}</button>`).join("");
+  // a beginner's flavour wheel: the broad group is an answer in itself; specific flavours sit inside it
+  $("tags").innerHTML = FLAVOUR_GROUPS.map((g) => `<div class="tag-group"><button type="button" class="group" data-tag="${g.group.toLowerCase()}" aria-pressed="false">${g.group}</button>
+    <div class="tags">${g.tags.map((t) => `<button type="button" data-tag="${t}" aria-pressed="false">${t}</button>`).join("")}</div></div>`).join("");
   $("tags").onclick = (e) => {
     const b = e.target.closest("button"); if (!b) return;
-    const t = b.textContent;
+    const t = b.dataset.tag;
     if (state.tags.has(t)) state.tags.delete(t); else state.tags.add(t);
     paintTasting();
   };
@@ -701,7 +714,7 @@ function paintTasting() {
   for (const seg of $("sensory").querySelectorAll(".seg")) {
     for (const b of seg.children) b.setAttribute("aria-pressed", String(state.sensory[seg.dataset.key] === Number(b.dataset.v)));
   }
-  for (const b of $("tags").children) b.setAttribute("aria-pressed", String(state.tags.has(b.textContent)));
+  for (const b of $("tags").querySelectorAll("button")) b.setAttribute("aria-pressed", String(state.tags.has(b.dataset.tag)));
 }
 
 function readTaste() {
@@ -857,7 +870,9 @@ function resetTaste() {
   // carry over what usually stays the same, preferring the recipe the coach last suggested
   const prev = loadHistory().find((b) => b.id !== state.lastId && b.taste);
   const next = prev?.coaching?.nextRecipe;
-  $("tCoffee").value = $("name").value.trim() || prev?.taste?.coffee || "";
+  const bean = cur?.coffeeId && loadCoffees().find((c) => c.id === cur.coffeeId);
+  $("tCoffee").value = (bean && coffeeTitle(bean)) || $("name").value.trim() || prev?.taste?.coffee || "";
+  stopGuide();
   $("tGrind").value = next?.grind || prev?.taste?.grind || "";
   $("tTemp").value = next?.waterC || prev?.taste?.waterC || "";
   // an experiment brew: the value under test goes straight into the form
@@ -882,7 +897,8 @@ async function runCoach() {
   const brew = { ...taste, sensory: sensoryWords(taste.sensory), dose: entry.dose, scale: entry.summary,
     changesSinceLastBrew: describeChanges(changes || []) || "nothing recorded",
     ...(expWarn?.length ? { experimentNotClean: describeChanges(expWarn) } : {}),
-    experiment: experimentForCoach(entry) };
+    experiment: experimentForCoach(entry),
+    coffee: coffeeForCoach(loadCoffees().find((c) => c.id === entry.coffeeId)) };
   coachCtl = new AbortController();
   $("coachBtn").disabled = true; $("coachStop").classList.remove("hidden");
   st.textContent = "Coaching… this usually takes under a minute.";
@@ -923,6 +939,7 @@ function renderCoaching(c, past) {
     <div><h3>Next recipe</h3>${bits ? `<div class="note">${e(bits)}</div>` : ""}
       <div class="plan-text">${e(nr.plan || "")}</div>${nr.notes ? `<p style="margin:6px 0 0">${e(nr.notes)}</p>` : ""}</div>
     ${c.cues?.length ? `<div><h3>Cues</h3><div class="cues">${c.cues.map((q) => `<b>${e(q.at)}</b><span>${e(q.say)}</span>`).join("")}</div></div>` : ""}
+    ${c.tastingTip ? `<div><h3>🎓 Tasting tip</h3><p style="margin:0">${e(c.tastingTip)}</p></div>` : ""}
     ${c.filmNext ? `<p class="note">Film next time: ${e(c.filmNext)}</p>` : ""}
     <div class="controls"><button id="useRecipe" class="primary">Use this recipe for my next brew</button>
       <span class="status" id="useStatus"></span></div>
@@ -938,6 +955,207 @@ function renderCoaching(c, past) {
     $("useStatus").textContent = `Plan${state.cues.length ? " and cues" : ""} loaded${nr.grind ? `. Set the grinder to ${nr.grind}` : ""}${nr.waterC ? ` and the kettle to ${nr.waterC} °C` : ""}.`;
   };
   if (past) $("coachStatus").textContent = "";
+}
+
+// ------------------------------------------------------------------ beans library
+function loadCoffees() {
+  try { return JSON.parse(store.get(COFFEES_KEY)) || []; } catch { return []; }
+}
+function saveCoffees(list) {
+  if (store.set(COFFEES_KEY, JSON.stringify(list))) return true;
+  // storage full: keep every record, drop the photos of all but the newest few
+  return store.set(COFFEES_KEY, JSON.stringify(list.map((c, i) => (i > 5 ? { ...c, photo: null } : c))));
+}
+
+/** Load a photo and return it as JPEG base64 (no data: prefix), at most `max` pixels on the long side. */
+function shrinkPhoto(file, max, quality) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const cv = document.createElement("canvas");
+      cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
+      cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      resolve(cv.toDataURL("image/jpeg", quality).split(",")[1]);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("That photo couldn't be opened. Try a JPEG or a screenshot.")); };
+    img.src = url;
+  });
+}
+
+function initBeans() {
+  $("beanPhotoBtn").onclick = () => $("beanPhoto").click();
+  $("beanManual").onclick = () => showBeanForm({ id: `c-${Date.now()}`, status: "open", addedAt: new Date().toISOString() });
+  $("beanPhoto").onchange = async (e) => {
+    const files = [...e.target.files].slice(0, 3);
+    e.target.value = "";
+    if (!files.length) return;
+    const st = $("beanStatus"); st.classList.remove("err");
+    $("beanPhotoBtn").disabled = true;
+    let coffee = { id: `c-${Date.now()}`, status: "sealed", addedAt: new Date().toISOString() };
+    try {
+      st.textContent = "Preparing the photos…";
+      coffee.photo = `data:image/jpeg;base64,${await shrinkPhoto(files[0], 320, 0.7)}`;
+      const big = await Promise.all(files.map((f) => shrinkPhoto(f, 1568, 0.85)));
+      const apiKey = store.get(KEY_KEY);
+      if (!apiKey) {
+        st.textContent = "No Claude API key yet (see Coach settings), so fill the details in by hand.";
+      } else {
+        st.textContent = "Claude is reading the label… (about 10–20 s)";
+        const read = await readBeanLabel({ apiKey, images: big.map((data) => ({ data })), profile: store.get(PROFILE_KEY) });
+        coffee = mergeLabel(coffee, read);
+        st.textContent = "Check the details, fix anything it misread, and save.";
+      }
+    } catch (err) {
+      st.textContent = `${err.message} You can still fill the details in by hand.`; st.classList.add("err");
+    } finally {
+      $("beanPhotoBtn").disabled = false;
+    }
+    showBeanForm(coffee);
+  };
+  $("coffeeSel").onchange = () => {
+    const c = loadCoffees().find((x) => x.id === $("coffeeSel").value);
+    if (c) $("name").value = coffeeTitle(c);
+    state.savedCoffeeId = $("coffeeSel").value;
+    saveSettings(); renderCoffeeInfo();
+  };
+  $("dlBeans").onclick = () => {
+    const h = loadHistory();
+    const coffees = loadCoffees().map((c) => ({ ...c, daysOffRoast: daysOffRoast(c.roastDate), stats: coffeeStats(c, h) }));
+    download(`my-coffees-${new Date().toISOString().slice(0, 10)}.json`,
+      JSON.stringify({ app: "pourover-coach-webapp", kind: "coffees", format: 1, coffees }, null, 1), "application/json");
+  };
+  $("beanList").onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    const list = loadCoffees(); const c = list.find((x) => x.id === b.dataset.id); if (!c) return;
+    const act = b.dataset.act;
+    if (act === "use") { renderCoffeeSelect(c.id); $("coffeeSel").onchange(); $("coffeeSel").scrollIntoView({ behavior: "smooth", block: "center" }); return; }
+    if (act === "edit") { showBeanForm(c); return; }
+    if (act === "open") { c.status = "open"; c.opened = new Date().toISOString().slice(0, 10); }
+    if (act === "finish") c.status = "finished";
+    if (act === "del") { if (!confirm(`Delete ${coffeeTitle(c)}? Its brews stay in your history.`)) return; list.splice(list.indexOf(c), 1); }
+    saveCoffees(list); renderBeans(); renderCoffeeSelect(); renderCoffeeInfo();
+  };
+  renderBeans();
+  renderCoffeeSelect(state.savedCoffeeId);
+  renderCoffeeInfo();
+}
+
+function showBeanForm(c) {
+  const f = $("beanForm"), e = escapeHtml;
+  f.innerHTML = `${c.photo ? `<img src="${c.photo}" alt="" style="width:96px;border-radius:8px">` : ""}
+    <div class="grid4">${COFFEE_FIELDS.map(([k, label]) => `<label>${label}<input type="${k === "roastDate" ? "date" : "text"}" data-k="${k}" value="${e(c[k] || "")}"></label>`).join("")}</div>
+    ${c.otherText ? `<p class="note" style="margin:0">Also on the bag: ${e(c.otherText)}</p>` : ""}
+    ${c.startingPoint ? `<p style="margin:0"><b>Starting point:</b> ${e(c.startingPoint)}</p>` : ""}
+    <div class="controls"><button id="beanSave" class="primary">Save coffee</button><button id="beanCancel">Cancel</button></div>`;
+  f.classList.remove("hidden");
+  f.scrollIntoView({ behavior: "smooth", block: "start" });
+  $("beanCancel").onclick = () => { f.classList.add("hidden"); f.innerHTML = ""; $("beanStatus").textContent = ""; };
+  $("beanSave").onclick = () => {
+    for (const inp of f.querySelectorAll("input[data-k]")) c[inp.dataset.k] = inp.value.trim();
+    const list = loadCoffees();
+    const i = list.findIndex((x) => x.id === c.id);
+    if (i >= 0) list[i] = c; else list.unshift(c);
+    if (!saveCoffees(list)) { $("beanStatus").textContent = "This browser couldn't store it (storage full or private mode)."; return; }
+    f.classList.add("hidden"); f.innerHTML = "";
+    $("beanStatus").textContent = `Saved ${coffeeTitle(c)}. It's selected for your next brew.`;
+    renderBeans();
+    renderCoffeeSelect(c.id); $("coffeeSel").onchange();
+  };
+}
+
+function renderCoffeeSelect(selected = $("coffeeSel").value) {
+  const list = loadCoffees().filter((c) => c.status !== "finished" || c.id === selected);
+  $("coffeeSel").innerHTML = `<option value="">–</option>` + list.map((c) =>
+    `<option value="${escapeHtml(c.id)}"${c.id === selected ? " selected" : ""}>${escapeHtml(coffeeTitle(c))}</option>`).join("");
+}
+
+function beanLine(c) {
+  const d = daysOffRoast(c.roastDate);
+  return [[c.country, c.region].filter(Boolean).join(", "), c.process, c.variety].filter(Boolean).join(" · ")
+    + (d != null ? ` · roasted ${d} days ago (${restNote(d)})` : "");
+}
+
+function renderCoffeeInfo() {
+  const el = $("coffeeInfo"), e = escapeHtml;
+  const c = loadCoffees().find((x) => x.id === $("coffeeSel").value);
+  if (!c) { el.classList.add("hidden"); return; }
+  const best = coffeeStats(c, loadHistory()).best;
+  el.innerHTML = `${e(beanLine(c))}${c.tastingNotes ? ` · roaster's notes: ${e(c.tastingNotes)}` : ""}
+    ${best ? `<br>Your best so far, ${best.rating}/10 on ${e(best.date)}: ${best.dose ?? "?"} g, grind ${e(best.grind || "?")}, ${best.waterC ?? "?"} °C · <span class="plan-text">${e(best.plan || "")}</span>`
+      : c.startingPoint ? `<br>Starting point: ${e(c.startingPoint)}` : ""}`;
+  el.classList.remove("hidden");
+}
+
+function renderBeans() {
+  const list = loadCoffees(), h = loadHistory(), e = escapeHtml;
+  $("beansBadge").textContent = list.length ? `· ${list.filter((c) => c.status !== "finished").length} in use or in stock` : "";
+  $("beanList").innerHTML = list.length ? list.map((c) => {
+    const st = coffeeStats(c, h);
+    return `<div class="bean ${c.status === "finished" ? "finished" : ""}">
+      ${c.photo ? `<img src="${c.photo}" alt="">` : `<div class="noimg"></div>`}
+      <div><div class="t">${e(coffeeTitle(c))} <span class="note">· ${e(c.status || "")}</span></div>
+        <div class="note">${e(beanLine(c))}</div>
+        ${c.tastingNotes ? `<div class="note">Roaster's notes: ${e(c.tastingNotes)}</div>` : ""}
+        ${st.brews ? `<div class="note">${st.brews} brew${st.brews > 1 ? "s" : ""}${st.avgRating != null ? ` · average ${st.avgRating}/10 · best ${st.best.rating}/10` : ""}</div>` : ""}
+        <div class="acts"><button data-act="use" data-id="${e(c.id)}">Brew this</button><button data-act="edit" data-id="${e(c.id)}">Edit</button>
+          ${c.status === "sealed" ? `<button data-act="open" data-id="${e(c.id)}">Opened today</button>` : ""}
+          ${c.status !== "finished" ? `<button data-act="finish" data-id="${e(c.id)}">Finished</button>` : ""}
+          <button data-act="del" data-id="${e(c.id)}" title="Delete">✕</button></div></div></div>`;
+  }).join("") : `<p class="note" style="margin:0">No coffees yet.</p>`;
+}
+
+// ------------------------------------------------------------------ guided tasting
+let guideTimer = null;
+function initGuide() {
+  $("guideBtn").onclick = () => { state.guideStep = 0; renderGuide(); $("tasteArea").scrollIntoView({ behavior: "smooth", block: "start" }); };
+  $("training").innerHTML = `<p class="note" style="margin:0">A few minutes each, with things from your kitchen. Try one or two a week:
+    within a month the tasting form will feel much easier.</p>` + TRAINING.map((x) => `<div><b>${escapeHtml(x.title)}</b>
+    <div class="note">You need: ${escapeHtml(x.what)}</div><div>${escapeHtml(x.how)}</div><div class="note">Trains: ${escapeHtml(x.learn)}</div></div>`).join("");
+}
+
+function stopGuide() {
+  clearInterval(guideTimer); guideTimer = null;
+  state.guideStep = null;
+  $("tasteArea").classList.remove("guiding");
+  $("guide").classList.add("hidden");
+  for (const el of $("tasteArea").querySelectorAll("[data-step].active")) el.classList.remove("active");
+}
+
+function renderGuide() {
+  const i = state.guideStep, step = TASTING_STEPS[i], e = escapeHtml, last = i === TASTING_STEPS.length - 1;
+  clearInterval(guideTimer); guideTimer = null;
+  $("tasteArea").classList.add("guiding");
+  for (const el of $("tasteArea").querySelectorAll("[data-step]")) el.classList.toggle("active", el.dataset.step === step.show);
+  const g = $("guide");
+  g.classList.remove("hidden");
+  g.innerHTML = `<div class="step">Step ${i + 1} of ${TASTING_STEPS.length}</div><div class="title">${e(step.title)}</div>
+    <div>${e(step.text)}</div><div class="tip">${e(step.tip)}</div>
+    ${step.wait ? `<div class="note" id="guideWait"></div>` : ""}
+    <div class="controls">${i ? `<button id="guideBack">Back</button>` : ""}
+      <button id="guideNext" class="primary">${last ? "Done" : "Next"}</button>
+      <button id="guideExit">Show the whole form</button></div>`;
+  $("guideNext").onclick = () => {
+    if (last) { stopGuide(); $("coachBtn").scrollIntoView({ behavior: "smooth", block: "center" }); }
+    else { state.guideStep++; renderGuide(); }
+  };
+  if ($("guideBack")) $("guideBack").onclick = () => { state.guideStep--; renderGuide(); };
+  $("guideExit").onclick = stopGuide;
+  if (step.wait) {
+    const until = Date.now() + step.wait * 1000;
+    const tick = () => {
+      const left = Math.max(0, Math.round((until - Date.now()) / 1000));
+      if (!$("guideWait")) { clearInterval(guideTimer); return; }
+      $("guideWait").textContent = left ? `Timer ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} (or tap Next when you're ready)` : "Time to taste.";
+      if (!left) {
+        clearInterval(guideTimer); guideTimer = null;
+        if ($("speakCues").checked && "speechSynthesis" in window) { try { speechSynthesis.speak(new SpeechSynthesisUtterance("Time to taste")); } catch { /* no speech */ } }
+      }
+    };
+    tick(); guideTimer = setInterval(tick, 1000);
+  }
 }
 
 // ------------------------------------------------------------------ wiring
@@ -981,5 +1199,7 @@ loadSettings();
 loadExperiment();
 initCoach();
 renderExperiment();
+initBeans();
+initGuide();
 renderHistory();
 requestAnimationFrame(render);

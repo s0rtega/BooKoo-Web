@@ -2,6 +2,7 @@
 // and gets back feedback, one change, and the next recipe.
 // The API key is the user's own, typed into the app and kept only in this browser.
 import { sensoryWords } from "./brewlog.js";
+import { LABEL_SCHEMA, LABEL_SYSTEM } from "./coffees.js";
 
 export const SDK_URL = "https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.10.0/+esm";
 export const MODEL = "claude-opus-5-5";
@@ -12,7 +13,7 @@ const str = { type: "string" };
 export const COACH_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["headline", "wentWell", "holdingBack", "oneChange", "secondary", "nextRecipe", "cues", "filmNext"],
+  required: ["headline", "wentWell", "holdingBack", "oneChange", "secondary", "nextRecipe", "cues", "filmNext", "tastingTip"],
   properties: {
     headline: str,
     wentWell: { type: "array", items: str },
@@ -26,6 +27,7 @@ export const COACH_SCHEMA = {
     cues: { type: "array", items: { type: "object", additionalProperties: false, required: ["at", "say"],
       properties: { at: str, say: str } } },
     filmNext: str,
+    tastingTip: str,
   },
 };
 
@@ -42,7 +44,9 @@ export const SYSTEM = `You are a warm, knowledgeable and honest pour-over coach.
 - The tasting form separates strength (weak ↔ strong: a ratio/dose question) from extraction (sour ↔ bitter, sweetness, dryness: a grind, temperature, time and agitation question). Use that split to pick the right lever: weak and sour points to under-extraction, strong and balanced to too much coffee for the water, bitter and dry to over-extraction or uneven flow. Flavour tags and "as it cooled" are what the brewer noticed; rely on them more than on a guess.
 - Drawdown: totalTime is when the bed went dry (the brewer tapped it) or when the dripper was lifted off; drawdownS is the time from the end of the last pour until then. On a V60 a drawdown of roughly 20–45 s after the final pour is typical; much longer suggests fines clogging the paper, a grind that is too fine or a stall; very short and fast suggests too coarse or channeling. retainedG is water the grounds kept (normally about 2× the dose); drinkG is the coffee in the cup. If these are missing, say the brewer can tap Bed dry and lift the dripper off at the end to get them.
 - changesSinceLastBrew lists what changed from the previous brew. If more than one thing changed, say the result can't be pinned on any one of them.
-- If the brew is part of an experiment (one variable, several values): while values remain unbrewed and the experiment isn't finished, your one change is simply to brew the next value (experiment.nextValue) with everything else the same; don't introduce a new variable. Once all values are brewed, compare the results table (rating, sweetness, strength, balance, drawdown), say which value wins and how confident that is (one brew per value is weak evidence), and build the next recipe on the winner. experimentNotClean means something besides the variable changed: mention it.`;
+- If the brew is part of an experiment (one variable, several values): while values remain unbrewed and the experiment isn't finished, your one change is simply to brew the next value (experiment.nextValue) with everything else the same; don't introduce a new variable. Once all values are brewed, compare the results table (rating, sweetness, strength, balance, drawdown), say which value wins and how confident that is (one brew per value is weak evidence), and build the next recipe on the winner. experimentNotClean means something besides the variable changed: mention it.
+- coffee holds the bag's facts (origin, process, variety, roast date, daysOffRoast, the roaster's tasting notes). Use them: process and roast level shape how the coffee extracts; very fresh coffee (under about a week) blooms hard and can taste sharp; old coffee goes flat. Don't expect the brewer to taste the roaster's notes exactly.
+- The brewer is learning to taste and has had no sensory training. tastingTip is one short, friendly coaching point on tasting itself, based on their answers this time: what to pay attention to next time, a simple kitchen exercise when a scale seems confusing (lemon water against tonic for sour against bitter, sugar water for sweetness, skimmed against whole milk for body, over-steeped black tea for dryness), or how their notes relate to the roaster's. If their answers contradict each other (say "very sour" and "very bitter"), gently explain the difference. Never make them feel wrong.`;
 
 /** The user message: profile, recent brews, and this brew. Pure, so it can be tested. */
 export function buildCoachMessage({ profile, history, brew }) {
@@ -82,6 +86,15 @@ export function explainError(Anthropic, err) {
   return err?.message || String(err);
 }
 
+/** Ask Claude to read one or two photos of a coffee bag. images: [{data (base64 JPEG)}]. Resolves with LABEL_SCHEMA's fields. */
+export async function readBeanLabel({ apiKey, images, profile, signal }) {
+  const content = [
+    ...images.map((im) => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: im.data } })),
+    { type: "text", text: `Read this coffee bag.\n\nBREWER PROFILE:\n${(profile || "").trim() || "Hario V60 02, 1Zpresso K-Ultra, light roasts, 20 g to 300 g."}` },
+  ];
+  return callClaude({ apiKey, system: LABEL_SYSTEM, content, schema: LABEL_SCHEMA, effort: "low", maxTokens: 4000, signal });
+}
+
 let sdk = null;
 async function loadSdk() {
   if (!sdk) sdk = (await import(SDK_URL)).default;
@@ -90,6 +103,12 @@ async function loadSdk() {
 
 /** Ask Claude. Resolves with the coaching object; rejects with an Error whose message is shown to the brewer. */
 export async function coachBrew({ apiKey, profile, history, brew, signal }) {
+  const c = await callClaude({ apiKey, system: SYSTEM, content: buildCoachMessage({ profile, history, brew }),
+    schema: COACH_SCHEMA, effort: "medium", maxTokens: 16000, signal });
+  return { ...c, at: new Date().toISOString() };
+}
+
+async function callClaude({ apiKey, system, content, schema, effort, maxTokens, signal }) {
   let Anthropic;
   try { Anthropic = await loadSdk(); }
   catch { throw new Error("Couldn't load the Claude library. Check your connection and try again."); }
@@ -99,21 +118,21 @@ export async function coachBrew({ apiKey, profile, history, brew, signal }) {
   try {
     msg = await client.beta.messages.create({
       model: MODEL,
-      max_tokens: 16000,
+      max_tokens: maxTokens,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
-      output_config: { effort: "medium", format: { type: "json_schema", schema: COACH_SCHEMA } },
-      system: SYSTEM,
-      messages: [{ role: "user", content: buildCoachMessage({ profile, history, brew }) }],
+      output_config: { effort, format: { type: "json_schema", schema } },
+      system,
+      messages: [{ role: "user", content }],
     }, { signal });
   } catch (err) {
     if (err?.name === "AbortError" || err instanceof Anthropic.APIUserAbortError) throw new Error("Stopped.");
     throw new Error(explainError(Anthropic, err));
   }
-  if (msg.stop_reason === "refusal") throw new Error("Claude declined to coach this brew. Try rewording the notes.");
-  if (msg.stop_reason === "max_tokens") throw new Error("The coaching was cut off. Try again.");
+  if (msg.stop_reason === "refusal") throw new Error("Claude declined this request. Try rewording, or another photo.");
+  if (msg.stop_reason === "max_tokens") throw new Error("The reply was cut off. Try again.");
   const text = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("");
   let c;
-  try { c = JSON.parse(text); } catch { throw new Error("The coaching came back in a shape the app couldn't read. Try again."); }
-  return { ...c, model: msg.model, at: new Date().toISOString() };
+  try { c = JSON.parse(text); } catch { throw new Error("The reply came back in a shape the app couldn't read. Try again."); }
+  return { ...c, model: msg.model };
 }

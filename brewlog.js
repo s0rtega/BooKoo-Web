@@ -112,6 +112,7 @@ export function experimentRows(exp, history) {
 
 /** Recompute a stored brew's summary (e.g. after the brewer typed the drink weight in by hand). */
 export function resummarise(b, { dripperG = null } = {}) {
+  if (!b.points?.length) return b.summary ?? null; // an old brew whose curve wasn't kept
   const pts = (b.points || []).map((p) => ({ t: p.time, g: p.weight }));
   return brewSummary(analyseBrew(pts, { dose: b.dose, planText: b.plan, targetRate: b.targetRate,
     dryAt: b.dryAt ?? null, dripperG: b.dripperG ?? dripperG, drinkG: b.taste?.drinkG ?? null }));

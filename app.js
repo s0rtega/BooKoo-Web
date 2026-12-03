@@ -7,6 +7,7 @@ import { coachBrew, historyEntry, readBeanLabel, DEFAULT_PLAN } from "./coach.js
 import { COFFEE_FIELDS, daysOffRoast, restNote, coffeeTitle, coffeeStats, coffeeForCoach, mergeLabel } from "./coffees.js";
 import { TASTING_STEPS, FLAVOUR_GROUPS, TRAINING } from "./tasting.js";
 import { BrewCamera, cameraSupported } from "./video.js";
+import { TIERS, compactHistory, brewTotal, buildBackup, planRestore, backupDue } from "./storage.js";
 import { GRINDERS, grinderSetting, kultraDial } from "./grinders.js";
 import { DRIPPERS, dripperName, normalizeRecipe, recipeWater, recipeLink, recipesFromHash, recipeFromCoaching, byDripper } from "./recipes.js";
 import { SENSORY, VARIABLES, sensoryWords, parseValues, diffBrews, describeChanges,
@@ -20,6 +21,8 @@ const PROFILE_KEY = "pourover-coach-profile";
 const EXP_KEY = "pourover-coach-experiment";
 const COFFEES_KEY = "pourover-coach-coffees";
 const RECIPES_KEY = "pourover-coach-recipes";
+const PRACTICE_KEY = "pourover-coach-practice";
+const BACKUP_KEY = "pourover-coach-backup";
 const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); return true; } catch { return false; } },
@@ -28,7 +31,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-03 · camera auto-off";
+const APP_VERSION = "2026-12-03 · backup";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -340,10 +343,17 @@ function loadHistory() {
 }
 
 function saveHistory(h) {
-  // keep as many brews as fit; drop the oldest if the browser's storage is full
-  for (let n = Math.min(h.length, 30); n > 0; n--) {
-    if (store.set(HISTORY_KEY, JSON.stringify(h.slice(0, n)))) return;
+  // keep every brew (up to 500): newest with full curves, older ones thinner, the oldest as summaries only
+  for (const tier of TIERS) if (store.set(HISTORY_KEY, JSON.stringify(compactHistory(h, tier)))) return true;
+  // still too big (the phone's storage for this site is full): drop the oldest brews, never silently
+  const small = compactHistory(h, TIERS.at(-1));
+  for (let n = small.length - 1; n > 0; n--) {
+    if (store.set(HISTORY_KEY, JSON.stringify(small.slice(0, n)))) {
+      setStatus(`Storage full: the ${small.length - n} oldest brews were removed. Back up from History to keep them.`);
+      return false;
+    }
   }
+  return false;
 }
 
 function addHistory(rec) {
@@ -382,13 +392,59 @@ function renderHistory() {
   renderBeans(); renderCoffeeInfo(); // ratings and best recipes per coffee follow the history
   const h = loadHistory();
   $("history").innerHTML = h.length ? h.map((b, i) => {
-    const total = Math.max(0, ...b.points.map((p) => p.weight));
+    const total = brewTotal(b);
     const d = new Date(b.date);
     const rating = b.taste?.rating ? `${b.taste.rating}/10` : "–";
     return `<tr><td>${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</td>
       <td>${escapeHtml(b.taste?.coffee || b.name || "–")}</td><td>${total.toFixed(0)} g</td><td>${rating}</td>
-      <td><button data-view="${i}">Open</button> <button data-dl="${i}">.json</button> <button data-del="${i}" title="Delete">✕</button></td></tr>`;
+      <td>${b.points?.length >= 5 ? `<button data-view="${i}">Open</button> ` : `<span class="note" title="Older brews keep their summary, tasting and coaching, not the curve">summary</span> `}<button data-dl="${i}">.json</button> <button data-del="${i}" title="Delete">✕</button></td></tr>`;
   }).join("") : `<tr><td colspan="5" class="note">No brews yet.</td></tr>`;
+  renderBackup(h);
+}
+
+// ------------------------------------------------------------------ backup
+const lastBackupAt = () => store.get(BACKUP_KEY) || null;
+const loadJson = (k, fallback) => { try { return JSON.parse(store.get(k)) ?? fallback; } catch { return fallback; } };
+
+function renderBackup(h = loadHistory()) {
+  const at = lastBackupAt(), due = backupDue(h, at);
+  $("backupInfo").textContent = !h.length ? "" : at
+    ? `${h.length} brews stored. Last backup ${new Date(at).toLocaleDateString()}${due.since ? `, ${due.since} brew${due.since > 1 ? "s" : ""} since` : ""}.`
+    : `${h.length} brews stored, never backed up.`;
+  $("backupNudge").classList.toggle("hidden", !due.nudge);
+  $("backupNudge").textContent = due.nudge ? `${due.since} brews since your last backup. Back up from History (bottom of the page) to keep your logbook safe.` : "";
+}
+
+async function backupAll() {
+  const data = buildBackup({ history: loadHistory(), coffees: loadCoffees(), recipes: loadRecipes(), experiment: loadJson(EXP_KEY, null),
+    profile: store.get(PROFILE_KEY) || "", settings: loadJson(SETTINGS_KEY, null), practice: loadJson(PRACTICE_KEY, []) });
+  const d = new Date(), p = (n) => String(n).padStart(2, "0");
+  const name = `pourover-coach-backup-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.json`;
+  const file = new File([JSON.stringify(data)], name, { type: "application/json" });
+  try {
+    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: name });
+    else download(name, JSON.stringify(data), "application/json");
+  } catch (err) { if (err?.name === "AbortError") return; download(name, JSON.stringify(data), "application/json"); }
+  store.set(BACKUP_KEY, data.createdAt);
+  renderBackup();
+  $("backupStatus").textContent = `Saved ${name}: ${data.history.length} brews, ${data.coffees.length} coffees, ${data.recipes.length} recipes. Keep it in Files or iCloud. Your API key is not in it.`;
+}
+
+async function restoreFrom(file) {
+  let plan;
+  try {
+    plan = planRestore({ history: loadHistory(), coffees: loadCoffees(), recipes: loadRecipes(), practice: loadJson(PRACTICE_KEY, []),
+      profile: store.get(PROFILE_KEY) || "", experiment: loadJson(EXP_KEY, null) }, JSON.parse(await file.text()));
+  } catch (err) { $("backupStatus").textContent = err instanceof SyntaxError ? "That file isn't a Pour-Over Coach backup." : err.message; return; }
+  const a = plan.added;
+  if (!a.brews && !a.coffees && !a.recipes && !a.practice) { $("backupStatus").textContent = "Everything in that backup is already on this phone."; return; }
+  if (!confirm(`Add from the backup of ${plan.createdAt.slice(0, 10) || "?"}: ${a.brews} brews, ${a.coffees} coffees, ${a.recipes} recipes, ${a.practice} practice runs? Nothing on this phone is removed or changed.`)) return;
+  saveHistory(plan.history); saveCoffees(plan.coffees); saveRecipes(plan.recipes);
+  store.set(PRACTICE_KEY, JSON.stringify(plan.practice));
+  if (plan.profile && !store.get(PROFILE_KEY)) { store.set(PROFILE_KEY, plan.profile); $("profile").value = plan.profile; }
+  if (plan.experiment && !store.get(EXP_KEY)) { store.set(EXP_KEY, JSON.stringify(plan.experiment)); loadExperiment(); renderExperiment(); }
+  renderHistory(); renderRecipes(); renderRecipeLoaded();
+  $("backupStatus").textContent = `Restored: ${a.brews} brews, ${a.coffees} coffees, ${a.recipes} recipes added.`;
 }
 
 // ------------------------------------------------------------------ brew video
@@ -1090,7 +1146,7 @@ function openBrew(b) {
     targetRate: b.targetRate ?? null, dryAt: b.dryAt ?? null, dripperG: b.dripperG ?? null,
     coffeeId: b.coffeeId ?? null, experiment: b.experiment ?? null,
   };
-  if (rec.points.length < 5) return;
+  if (rec.points.length < 5) { setStatus("This older brew kept its summary, tasting and coaching, not its curve."); return; }
   state.last = rec;
   state.lastId = b.id || b.date;
   state.dirty = true;
@@ -1656,6 +1712,9 @@ $("start").onclick = startBrew;
 $("stop").onclick = stopBrew;
 $("dry").onclick = markDry;
 $("tare").onclick = () => send(CMD.tare);
+$("backupBtn").onclick = backupAll;
+$("restoreBtn").onclick = () => $("restoreFile").click();
+$("restoreFile").onchange = (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) restoreFrom(f); };
 $("camOn").onchange = (e) => setCamera(e.target.checked);
 $("camFlip").onclick = () => cam?.on && !cam.recording && setCamera(true, cam.facing === "user" ? "environment" : "user");
 $("reset").onclick = () => send(CMD.timerReset);

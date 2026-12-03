@@ -278,6 +278,7 @@
     <h3 id="resultTitle">Last brew</h3>
     <div id="summary"></div>
     <div id="videoOut" class="hidden"></div>
+    <p class="note hidden" id="backupNudge" style="margin:0"></p>
 
     <h3 style="margin-top:6px">How did it taste?</h3>
     <div class="controls"><button id="guideBtn" class="primary">🎓 Guide me through tasting</button>
@@ -352,6 +353,13 @@
     <h3 style="margin:0 0 8px">History <span class="note">(stored in this browser)</span></h3>
     <table><thead><tr><th>Date</th><th>Coffee</th><th>Water</th><th>Rating</th><th></th></tr></thead>
       <tbody id="history"></tbody></table>
+    <div class="controls" style="margin-top:10px"><button id="backupBtn">Back up everything</button>
+      <button id="restoreBtn">Restore from a backup</button>
+      <input type="file" id="restoreFile" accept="application/json,.json" class="hidden"></div>
+    <p class="note" style="margin:4px 0 0"><span id="backupInfo"></span> <span id="backupStatus"></span></p>
+    <p class="note" style="margin:4px 0 0">Up to 500 brews are kept: recent ones with their full curve, older ones with a
+      lighter curve or just their summary, tasting and coaching. A backup is one file with everything (brews, coffees,
+      recipes, profile), without your API key. Restoring only adds what's missing.</p>
   </section>
 
   <p class="note"><span id="ver"></span> · if something described as new is missing, wait a few minutes and reload: the site can take up to 10 minutes to update.</p>

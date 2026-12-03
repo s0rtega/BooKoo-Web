@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1d1a17">
-<title>Pour-Over Coach · Scale</title>
+<title>Pour-Over Coach</title>
 <style>
   :root {
     --bg: #faf7f2; --panel: #fff; --ink: #1d1a17; --muted: #75695d; --line: #e6ded3;
@@ -48,6 +48,27 @@
   .note { color: var(--muted); font-size: 13px; }
   .hidden { display: none !important; }
   .legend span { margin-right: 14px; font-size: 12px; }
+  textarea, input[type=password] { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+                    background: var(--bg); color: var(--ink); width: 100%; }
+  textarea { resize: vertical; }
+  h3 { margin: 0 0 8px; }
+  .stack { display: grid; gap: 10px; }
+  .grid4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+  .rating { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; }
+  .rating button { padding: 10px 0; font-variant-numeric: tabular-nums; }
+  .rating button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  @media (max-width: 480px) { .rating { grid-template-columns: repeat(5, 1fr); } }
+  .coach { border-left: 3px solid var(--accent); padding-left: 12px; display: grid; gap: 10px; }
+  .coach .headline { font-size: 17px; font-weight: 600; }
+  .coach ul { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
+  .change { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 4px; }
+  .change .what { font-weight: 700; }
+  .plan-text { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; overflow-wrap: anywhere; }
+  .cues { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 14px; }
+  .cues b { color: var(--plan); font-variant-numeric: tabular-nums; }
+  details > summary { cursor: pointer; font-weight: 600; }
+  .err { color: var(--bad); }
+  .cue-now { font-size: 18px; font-weight: 600; color: var(--accent); }
 </style>
 </head>
 <body>
@@ -100,22 +121,63 @@
       <input type="text" id="plan" value="0:45=45,1:15=120,1:45=180,2:15=230,3:30=300"></label>
     <label>Dose (g) <input type="number" id="dose" value="20" step="0.1" min="0"></label>
     <label>Total water <input type="text" id="ratio" readonly></label>
+    <div class="wide note hidden" id="cueList"></div>
   </section>
 
-  <section class="panel hidden" id="result">
-    <h3 style="margin:0 0 8px">Last brew</h3>
+  <section class="panel hidden stack" id="result">
+    <h3>Last brew</h3>
     <div id="summary"></div>
-    <div class="controls" style="margin-top:10px">
-      <button id="dlJson" class="primary">Download for the coach (.json)</button>
-      <button id="dlCsv">Download .csv</button>
+
+    <h3 style="margin-top:6px">How did it taste?</h3>
+    <div class="rating" id="rating" role="group" aria-label="Rating out of 10"></div>
+    <div class="note" style="display:flex;justify-content:space-between"><span>1 · undrinkable</span><span>10 · best ever</span></div>
+    <label>Taste notes (tap the keyboard's mic to dictate)
+      <textarea id="tasteNotes" rows="3" placeholder="Sweet? Sour? Bitter, dry, hollow, muddy? Body, aftertaste…"></textarea></label>
+    <div class="grid4">
+      <label>Coffee <input type="text" id="tCoffee" placeholder="Ethiopia Guji"></label>
+      <label>Grind <input type="text" id="tGrind" placeholder="7.3"></label>
+      <label>Water °C <input type="number" id="tTemp" placeholder="93" step="0.5"></label>
     </div>
-    <p class="note">Upload the .json to Claude Code with your brew video, or run
-      <code>python3 tools/brew_curve.py FILE --out work/ID</code>.</p>
+    <label>Anything you did differently? <input type="text" id="tChanged" placeholder="e.g. bigger bloom, swirled at the end"></label>
+    <div class="controls">
+      <button id="coachBtn" class="primary">Coach this brew</button>
+      <button id="coachStop" class="hidden">Stop</button>
+      <span class="status" id="coachStatus"></span>
+    </div>
+    <div id="coachOut" class="hidden"></div>
+
+    <details>
+      <summary>Files</summary>
+      <div class="controls" style="margin-top:8px">
+        <button id="dlJson">Download .json</button>
+        <button id="dlCsv">Download .csv</button>
+      </div>
+      <p class="note">The .json includes your rating, notes and coaching. Upload it to Claude Code with a brew video for a deeper review.</p>
+    </details>
+  </section>
+
+  <section class="panel">
+    <details id="coachSettings">
+      <summary>Coach settings</summary>
+      <div class="stack" style="margin-top:10px">
+        <label>Claude API key
+          <input type="password" id="apiKey" autocomplete="off" spellcheck="false" placeholder="sk-ant-…"></label>
+        <div class="controls">
+          <button id="saveKey">Save key</button><button id="forgetKey">Forget key</button>
+          <span class="status" id="keyStatus"></span>
+        </div>
+        <p class="note">Create a key at console.anthropic.com. It's billed per use to that Console account, separately
+          from a Claude subscription. The key is kept only in this browser on this phone and is sent only to Anthropic.</p>
+        <label>Your brewer profile (gear, usual recipe, preferences)
+          <textarea id="profile" rows="5" placeholder="e.g. Hario V60 02, 1Zpresso K-Ultra, light roasts, 20 g : 300 g at 93 °C…"></textarea></label>
+        <label class="check"><input type="checkbox" id="speakCues" checked> Say the coach's cues out loud during the brew</label>
+      </div>
+    </details>
   </section>
 
   <section class="panel">
     <h3 style="margin:0 0 8px">History <span class="note">(stored in this browser)</span></h3>
-    <table><thead><tr><th>Date</th><th>Coffee</th><th>Water</th><th>Time</th><th></th></tr></thead>
+    <table><thead><tr><th>Date</th><th>Coffee</th><th>Water</th><th>Rating</th><th></th></tr></thead>
       <tbody id="history"></tbody></table>
   </section>
 

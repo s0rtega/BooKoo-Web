@@ -1,11 +1,20 @@
 import {
   SERVICE, CHAR_COMMAND, CHAR_DATA, CMD, command, parseNotification, weightPacket,
-  parsePlan, pacing, fmtTime, toExportJson, toCsv, exportFileName,
+  parsePlan, parseTime, pacing, fmtTime, toExportJson, toCsv, exportFileName,
 } from "./protocol.js";
+import { analyseBrew, brewSummary } from "./analysis.js";
+import { coachBrew, historyEntry } from "./coach.js";
 
 const $ = (id) => document.getElementById(id);
 const HISTORY_KEY = "pourover-coach-history";
 const SETTINGS_KEY = "pourover-coach-settings";
+const KEY_KEY = "pourover-coach-api-key";
+const PROFILE_KEY = "pourover-coach-profile";
+const store = {
+  get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); return true; } catch { return false; } },
+  del: (k) => { try { localStorage.removeItem(k); } catch { /* ignore */ } },
+};
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
@@ -18,6 +27,9 @@ const state = {
   rec: null,             // current session {startedAt, t0, points, events, ...}
   last: null,            // last finished session
   plan: [],
+  cues: [],              // [{at:"0:45", say:"…"}] from the last coaching you applied
+  lastId: null,          // history id of the last finished brew
+  rating: null,
   dirty: true,
 };
 
@@ -129,6 +141,7 @@ function onWeight(p) {
     const t = (performance.now() - state.rec.t0) / 1000 * state.rec.speed;
     state.rec.points.push({ t, g: L.grams, flow: L.flow, ms: p.ms });
     if (t > MAX_BREW_S) stopBrew();
+    speakDueCues(t);
   }
   state.dirty = true;
 }
@@ -145,6 +158,7 @@ function send(cmd, d1, d2) { state.link?.write(command(cmd, d1, d2)); }
 
 function startBrew() {
   saveSettings();
+  primeSpeech();
   state.last = null;
   $("result").classList.add("hidden");
   if ($("autostart").checked) {
@@ -182,8 +196,9 @@ function stopBrew() {
   setStatus(state.link ? `Connected to ${state.link.name}` : "Not connected");
   if (!rec || rec.points.length < 5) return;
   state.last = rec;
-  addHistory(rec);
+  state.lastId = addHistory(rec).id;
   showResult(rec);
+  resetTaste();
 }
 
 function toggleBrewButtons(brewing) {
@@ -247,25 +262,46 @@ const cls = (diff) => (Math.abs(diff) <= 5 ? "ok" : Math.abs(diff) <= 15 ? "warn
 
 // ------------------------------------------------------------------ history & files
 function loadHistory() {
-  try { return JSON.parse(localStorage.getItem(HISTORY_KEY)) || []; } catch { return []; }
+  try { return JSON.parse(store.get(HISTORY_KEY)) || []; } catch { return []; }
+}
+
+function saveHistory(h) {
+  // keep as many brews as fit; drop the oldest if the browser's storage is full
+  for (let n = Math.min(h.length, 30); n > 0; n--) {
+    if (store.set(HISTORY_KEY, JSON.stringify(h.slice(0, n)))) return;
+  }
 }
 
 function addHistory(rec) {
   const h = loadHistory();
-  h.unshift(toExportJson(rec));
-  localStorage.setItem(HISTORY_KEY, JSON.stringify(h.slice(0, 30)));
+  const entry = toExportJson(rec);
+  entry.id = rec.startedAt;
+  entry.summary = brewSummary(analyseBrew(rec.points, { dose: rec.dose, planText: rec.planText }));
+  h.unshift(entry);
+  saveHistory(h);
   renderHistory();
+  return entry;
+}
+
+function updateHistory(id, patch) {
+  const h = loadHistory();
+  const b = h.find((x) => (x.id || x.date) === id);
+  if (!b) return null;
+  Object.assign(b, patch);
+  saveHistory(h);
+  renderHistory();
+  return b;
 }
 
 function renderHistory() {
   const h = loadHistory();
   $("history").innerHTML = h.length ? h.map((b, i) => {
     const total = Math.max(0, ...b.points.map((p) => p.weight));
-    const end = b.points.length ? b.points[b.points.length - 1].time : 0;
     const d = new Date(b.date);
+    const rating = b.taste?.rating ? `${b.taste.rating}/10` : "–";
     return `<tr><td>${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</td>
-      <td>${escapeHtml(b.name || "–")}</td><td>${total.toFixed(0)} g</td><td>${fmtTime(end).slice(0, -2)}</td>
-      <td><button data-dl="${i}">.json</button> <button data-del="${i}" title="Delete">✕</button></td></tr>`;
+      <td>${escapeHtml(b.taste?.coffee || b.name || "–")}</td><td>${total.toFixed(0)} g</td><td>${rating}</td>
+      <td>${b.coaching ? `<button data-view="${i}">Coaching</button> ` : ""}<button data-dl="${i}">.json</button> <button data-del="${i}" title="Delete">✕</button></td></tr>`;
   }).join("") : `<tr><td colspan="5" class="note">No brews yet.</td></tr>`;
 }
 
@@ -304,15 +340,17 @@ function renderPace(t) {
       : `<span class="note">${state.plan.length ? "Start a brew to see your pace against the plan." : "Add a plan to see your pace."}</span>`;
     return;
   }
+  const cue = state.cueShown && performance.now() - state.cueShown.at < 8000
+    ? `<div class="cue-now" style="flex-basis:100%">${escapeHtml(state.cueShown.say)}</div>` : "";
   const p = pacing(state.plan, t, state.live.grams);
   if (!p.next) {
-    el.innerHTML = `<span class="big">Plan done</span><span>${state.live.grams.toFixed(0)} g of ${p.target} g · let it draw down, then Stop.</span>`;
+    el.innerHTML = `<span class="big">Plan done</span><span>${state.live.grams.toFixed(0)} g of ${p.target} g · let it draw down, then Stop.</span>${cue}`;
     return;
   }
   const d = p.diff;
   const rate = p.neededRate === null ? "" : `<span>pour ≈ <b>${p.neededRate.toFixed(1)} g/s</b> to hit ${p.next.g} g by ${fmtTime(p.next.t).slice(0, -2)}</span>`;
   el.innerHTML = `<span class="big ${cls(d)}">${d >= 0 ? "+" : ""}${d.toFixed(0)} g</span>
-    <span>target now ${p.target.toFixed(0)} g</span>${rate}`;
+    <span>target now ${p.target.toFixed(0)} g</span>${rate}${cue}`;
 }
 
 function drawChart(rec, tNow) {
@@ -402,22 +440,179 @@ function saveSettings() {
   const dose = Number($("dose").value);
   const last = state.plan.at(-1);
   $("ratio").value = last ? `${last.g} g${dose ? ` · 1:${(last.g / dose).toFixed(1)}` : ""}` : "";
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify({ plan: $("plan").value, dose: $("dose").value,
-    name: $("name").value, autostart: $("autostart").checked }));
+  store.set(SETTINGS_KEY, JSON.stringify({ plan: $("plan").value, dose: $("dose").value,
+    name: $("name").value, autostart: $("autostart").checked, cues: state.cues, speakCues: $("speakCues").checked }));
+  renderCueList();
   state.dirty = true;
 }
 
 function loadSettings() {
   try {
-    const s = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+    const s = JSON.parse(store.get(SETTINGS_KEY));
     if (s) {
       if (s.plan) $("plan").value = s.plan;
       if (s.dose) $("dose").value = s.dose;
       if (s.name) $("name").value = s.name;
       $("autostart").checked = s.autostart !== false;
+      if (Array.isArray(s.cues)) state.cues = s.cues;
+      $("speakCues").checked = s.speakCues !== false;
     }
   } catch { /* defaults */ }
   saveSettings();
+}
+
+// ------------------------------------------------------------------ spoken cues
+const CUE_LEAD_S = 2; // say each cue slightly early, so you're ready when the stage starts
+function primeSpeech() {
+  // iOS only lets a page speak after a tap: say nothing once, inside the Start tap
+  state.cueIdx = 0; state.cueShown = null;
+  try { if ($("speakCues").checked && "speechSynthesis" in window) speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch { /* no speech */ }
+}
+function speakDueCues(t) {
+  const cues = state.cues;
+  while (state.cueIdx < cues.length) {
+    const c = cues[state.cueIdx];
+    const at = parseTime(c.at);
+    if (!Number.isFinite(at) || t < at - CUE_LEAD_S) break;
+    state.cueIdx++;
+    if (t > at + 10) continue; // long past (e.g. recording started late): skip it
+    state.cueShown = { say: c.say, at: performance.now() };
+    if ($("speakCues").checked && "speechSynthesis" in window) {
+      try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(c.say)); } catch { /* no speech */ }
+    }
+  }
+}
+function renderCueList() {
+  const el = $("cueList");
+  if (!state.cues.length) { el.classList.add("hidden"); return; }
+  el.classList.remove("hidden");
+  el.innerHTML = `<b>Cues for this plan</b> <button id="clearCues" style="padding:2px 8px;font-size:12px">Clear</button><div class="cues" style="margin-top:4px">${
+    state.cues.map((c) => `<b>${escapeHtml(c.at)}</b><span>${escapeHtml(c.say)}</span>`).join("")}</div>`;
+  $("clearCues").onclick = () => { state.cues = []; saveSettings(); };
+}
+
+// ------------------------------------------------------------------ coach
+let coachCtl = null;
+function initCoach() {
+  // one-time profile import: a link ending in #profile=<base64url text> fills the profile, then the link is cleaned
+  const m = location.hash.match(/^#profile=([A-Za-z0-9_-]+)/);
+  if (m) {
+    try {
+      const b = atob(m[1].replace(/-/g, "+").replace(/_/g, "/"));
+      const text = new TextDecoder().decode(Uint8Array.from(b, (c) => c.charCodeAt(0)));
+      store.set(PROFILE_KEY, text);
+      setStatus("Brewer profile saved on this phone.");
+    } catch { setStatus("That profile link didn't work."); }
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  $("profile").value = store.get(PROFILE_KEY) || "";
+  $("profile").addEventListener("change", () => store.set(PROFILE_KEY, $("profile").value.trim()));
+  const key = store.get(KEY_KEY);
+  $("keyStatus").textContent = key ? `Key saved (ends …${key.slice(-4)})` : "No key yet";
+  if (!key) $("coachSettings").open = true;
+  $("saveKey").onclick = () => {
+    const v = $("apiKey").value.trim();
+    if (!v) { $("keyStatus").textContent = "Paste a key first."; return; }
+    if (!store.set(KEY_KEY, v)) { $("keyStatus").textContent = "This browser won't store it (private mode?)."; return; }
+    $("apiKey").value = "";
+    $("keyStatus").textContent = `Key saved (ends …${v.slice(-4)})`;
+  };
+  $("forgetKey").onclick = () => { store.del(KEY_KEY); $("apiKey").value = ""; $("keyStatus").textContent = "Key removed from this phone."; };
+  $("speakCues").addEventListener("change", saveSettings);
+  for (let i = 1; i <= 10; i++) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = String(i); b.setAttribute("aria-pressed", "false");
+    b.onclick = () => {
+      state.rating = i;
+      for (const x of $("rating").children) x.setAttribute("aria-pressed", String(Number(x.textContent) === i));
+    };
+    $("rating").append(b);
+  }
+  $("coachBtn").onclick = runCoach;
+  $("coachStop").onclick = () => coachCtl?.abort();
+  renderCueList();
+}
+
+function resetTaste() {
+  state.rating = null;
+  for (const x of $("rating").children) x.setAttribute("aria-pressed", "false");
+  $("tasteNotes").value = ""; $("tChanged").value = "";
+  $("coachOut").classList.add("hidden"); $("coachOut").innerHTML = ""; $("coachStatus").textContent = "";
+  // carry over what usually stays the same, preferring the recipe the coach last suggested
+  const prev = loadHistory().find((b) => b.id !== state.lastId && b.taste);
+  const next = prev?.coaching?.nextRecipe;
+  $("tCoffee").value = $("name").value.trim() || prev?.taste?.coffee || "";
+  $("tGrind").value = next?.grind || prev?.taste?.grind || "";
+  $("tTemp").value = next?.waterC || prev?.taste?.waterC || "";
+}
+
+async function runCoach() {
+  const apiKey = store.get(KEY_KEY);
+  const st = $("coachStatus");
+  st.classList.remove("err");
+  if (!apiKey) { st.textContent = "Add your Claude API key in Coach settings first."; st.classList.add("err"); $("coachSettings").open = true; $("coachSettings").scrollIntoView(); return; }
+  if (!state.rating) { st.textContent = "Rate the cup first."; st.classList.add("err"); return; }
+  const all = loadHistory();
+  const entry = all.find((b) => (b.id || b.date) === state.lastId);
+  if (!entry) { st.textContent = "This brew isn't in the history any more."; st.classList.add("err"); return; }
+  const taste = { rating: state.rating, notes: $("tasteNotes").value.trim(), coffee: $("tCoffee").value.trim(),
+    grind: $("tGrind").value.trim(), waterC: Number($("tTemp").value) || null, changed: $("tChanged").value.trim() };
+  updateHistory(state.lastId, { taste });
+  const history = all.filter((b) => b !== entry && (b.taste || b.coaching)).slice(0, 6).map(historyEntry);
+  const brew = { ...taste, dose: entry.dose, scale: entry.summary };
+  coachCtl = new AbortController();
+  $("coachBtn").disabled = true; $("coachStop").classList.remove("hidden");
+  st.textContent = "Coaching… this usually takes under a minute.";
+  try {
+    const c = await coachBrew({ apiKey, profile: store.get(PROFILE_KEY), history, brew, signal: coachCtl.signal });
+    updateHistory(state.lastId, { coaching: c });
+    st.textContent = "";
+    renderCoaching(c, false);
+  } catch (e) {
+    st.textContent = e.message; st.classList.add("err");
+  } finally {
+    $("coachBtn").disabled = false; $("coachStop").classList.add("hidden");
+  }
+}
+
+function showStoredCoaching(b) {
+  $("result").classList.remove("hidden");
+  $("summary").innerHTML = `<p class="note">Brew from ${escapeHtml(new Date(b.date).toLocaleString())}${b.taste?.rating ? ` · rated ${b.taste.rating}/10` : ""}${b.taste?.notes ? ` · “${escapeHtml(b.taste.notes)}”` : ""}</p>`;
+  renderCoaching(b.coaching, true);
+  $("result").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function renderCoaching(c, past) {
+  const out = $("coachOut");
+  const e = escapeHtml;
+  const nr = c.nextRecipe || {};
+  const bits = [nr.doseG && `${nr.doseG} g coffee`, nr.grind && `grind ${nr.grind}`, nr.waterC && `${nr.waterC} °C`].filter(Boolean).join(" · ");
+  out.innerHTML = `<div class="coach">
+    <div class="headline">${e(c.headline || "")}</div>
+    ${c.wentWell?.length ? `<div><h3>What went well</h3><ul>${c.wentWell.map((x) => `<li>${e(x)}</li>`).join("")}</ul></div>` : ""}
+    ${c.holdingBack?.length ? `<div><h3>What's holding you back</h3><ul>${c.holdingBack.map((x) => `<li><b>${e(x.issue)}:</b> ${e(x.detail)}</li>`).join("")}</ul></div>` : ""}
+    <div class="change"><span class="note">YOUR ONE CHANGE FOR NEXT BREW</span>
+      <span class="what">${e(c.oneChange?.change || "")}</span>
+      ${c.oneChange?.why ? `<span>${e(c.oneChange.why)}</span>` : ""}
+      ${c.oneChange?.notice ? `<span class="note">Notice: ${e(c.oneChange.notice)}</span>` : ""}
+      ${c.secondary ? `<span class="note">Secondary: ${e(c.secondary)}</span>` : ""}</div>
+    <div><h3>Next recipe</h3>${bits ? `<div class="note">${e(bits)}</div>` : ""}
+      <div class="plan-text">${e(nr.plan || "")}</div>${nr.notes ? `<p style="margin:6px 0 0">${e(nr.notes)}</p>` : ""}</div>
+    ${c.cues?.length ? `<div><h3>Cues</h3><div class="cues">${c.cues.map((q) => `<b>${e(q.at)}</b><span>${e(q.say)}</span>`).join("")}</div></div>` : ""}
+    ${c.filmNext ? `<p class="note">Film next time: ${e(c.filmNext)}</p>` : ""}
+    <div class="controls"><button id="useRecipe" class="primary">Use this recipe for my next brew</button>
+      <span class="status" id="useStatus"></span></div>
+  </div>`;
+  out.classList.remove("hidden");
+  $("useRecipe").onclick = () => {
+    if (nr.plan && parsePlan(nr.plan).length) $("plan").value = nr.plan;
+    if (nr.doseG) $("dose").value = nr.doseG;
+    state.cues = (c.cues || []).filter((q) => Number.isFinite(parseTime(q.at)) && q.say)
+      .sort((a, b) => parseTime(a.at) - parseTime(b.at));
+    saveSettings();
+    $("useStatus").textContent = `Plan${state.cues.length ? " and cues" : ""} loaded${nr.grind ? `. Set the grinder to ${nr.grind}` : ""}${nr.waterC ? ` and the kettle to ${nr.waterC} °C` : ""}.`;
+  };
+  if (past) $("coachStatus").textContent = "";
 }
 
 // ------------------------------------------------------------------ wiring
@@ -441,16 +636,22 @@ $("tare").onclick = () => send(CMD.tare);
 $("reset").onclick = () => send(CMD.timerReset);
 $("smoothing").onchange = (e) => send(CMD.flowSmoothing, e.target.checked ? 1 : 0);
 for (const id of ["plan", "dose", "name", "autostart"]) $(id).addEventListener("change", saveSettings);
-$("dlJson").onclick = () => state.last && download(exportFileName(state.last, "json"), JSON.stringify(toExportJson(state.last), null, 1), "application/json");
+$("dlJson").onclick = () => {
+  if (!state.last) return;
+  const stored = loadHistory().find((b) => (b.id || b.date) === state.lastId);
+  download(exportFileName(state.last, "json"), JSON.stringify(stored || toExportJson(state.last), null, 1), "application/json");
+};
 $("dlCsv").onclick = () => state.last && download(exportFileName(state.last, "csv"), toCsv(state.last), "text/csv");
 $("history").onclick = (e) => {
   const h = loadHistory();
-  const dl = e.target.dataset.dl, del = e.target.dataset.del;
+  const dl = e.target.dataset.dl, del = e.target.dataset.del, view = e.target.dataset.view;
+  if (view !== undefined) showStoredCoaching(h[view]);
   if (dl !== undefined) { const b = h[dl]; download(exportFileName({ startedAt: b.date }, "json"), JSON.stringify(b, null, 1), "application/json"); }
-  if (del !== undefined && confirm("Delete this brew from the history?")) { h.splice(del, 1); localStorage.setItem(HISTORY_KEY, JSON.stringify(h)); renderHistory(); }
+  if (del !== undefined && confirm("Delete this brew from the history?")) { h.splice(del, 1); saveHistory(h); renderHistory(); }
 };
 
 if (!("bluetooth" in navigator)) { $("unsupported").classList.remove("hidden"); $("connect").disabled = true; }
 loadSettings();
+initCoach();
 renderHistory();
 requestAnimationFrame(render);

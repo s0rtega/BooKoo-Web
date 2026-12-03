@@ -142,9 +142,10 @@ export function parseTime(s) {
 }
 
 export function fmtTime(sec) {
-  sec = Math.max(0, sec);
-  const m = Math.floor(sec / 60);
-  const s = sec - m * 60;
+  // round to tenths first, so 59.96 s reads 1:00.0 rather than 0:60.0
+  const tenths = Math.round(Math.max(0, sec) * 10);
+  const m = Math.floor(tenths / 600);
+  const s = (tenths - m * 600) / 10;
   return `${m}:${s.toFixed(1).padStart(4, "0")}`;
 }
 

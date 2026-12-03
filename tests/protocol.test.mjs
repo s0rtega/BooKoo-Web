@@ -55,6 +55,7 @@ test("plan parsing and time formatting", () => {
   assert.equal(parseTime("12.5"), 12.5);
   assert.equal(fmtTime(83.44), "1:23.4");
   assert.equal(fmtTime(-3), "0:00.0");
+  assert.equal(fmtTime(59.96), "1:00.0");
 });
 
 test("pacing: target line, needed rate and the end of the plan", () => {

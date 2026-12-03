@@ -28,7 +28,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-03 · security fixes";
+const APP_VERSION = "2026-12-03 · camera auto-off";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -209,7 +209,7 @@ function startBrew() {
   }
   toggleBrewButtons(true);
   keepScreenOn(true);
-  if (cam?.on) { try { cam.start(); $("camStatus").textContent = "● Recording"; } catch (err) { $("camStatus").textContent = `Video not recording: ${err.message}`; } }
+  if ($("camOn").checked) startVideo();
 }
 
 function beginRecording(fromWater) {
@@ -237,8 +237,7 @@ function stopBrew() {
   toggleBrewButtons(false);
   keepScreenOn(false);
   setStatus(state.link ? `Connected to ${state.link.name}` : "Not connected");
-  const clip = cam?.recording ? cam.stop() : null;
-  if (clip) $("camStatus").textContent = "";
+  const clip = endVideo();
   if (!rec || rec.points.length < 5) return;
   if (clip) clip.then((f) => showVideo(f, rec));
   state.last = rec;
@@ -415,10 +414,51 @@ function drawOverlay(ctx, w, h) {
   if (cam?.recording) { ctx.fillStyle = "#e5383b"; ctx.beginPath(); ctx.arc(w - pad * 2, pad * 2, pad, 0, 7); ctx.fill(); }
 }
 
+const MAX_VIDEO_S = 360; // 6 min: a longer clip held in memory could crash the page on an older iPhone
+let videoCap = null, cappedClip = null;
+
+/** Start brew: open the camera if it's off (it is, after a previous brew) and record. */
+async function startVideo() {
+  cappedClip = null;
+  if (!cam?.on) await setCamera(true, cam?.facing); // starts recording itself, since a brew is under way
+  else recordNow();
+}
+function recordNow() {
+  if (!cam?.on || cam.recording) return;
+  try { cam.start(); } catch (err) { $("camStatus").textContent = `Video not recording: ${err.message}`; return; }
+  $("camStatus").textContent = "● Recording";
+  clearTimeout(videoCap);
+  videoCap = setTimeout(async () => {
+    if (!cam?.recording) return;
+    cappedClip = cam.stop();
+    $("camStatus").textContent = `Video stopped at ${MAX_VIDEO_S / 60} min to save memory. The brew keeps recording.`;
+  }, MAX_VIDEO_S * 1000);
+}
+/** End of the brew: stop recording and switch the camera off. Resolves with the clip (or null). */
+function endVideo() {
+  clearTimeout(videoCap);
+  const clip = cam?.recording ? cam.stop() : cappedClip;
+  cappedClip = null;
+  if (!clip && !cam?.on) return null;
+  const done = Promise.resolve(clip).then((f) => {
+    cam?.close();
+    if ($("camOn").checked) {
+      $("camView").classList.add("hidden");
+      $("camStatus").innerHTML = `Camera off. It turns on again with <i>Start brew</i>. <button id="camPreview">Preview</button>`;
+      $("camPreview").onclick = () => setCamera(true, cam?.facing);
+    }
+    return f;
+  });
+  return clip ? done : null;
+}
+
 async function setCamera(on, facing) {
   $("camPanel").classList.toggle("hidden", !on);
   if (!on) {
-    if (cam?.recording) { const rec = state.rec; cam.stop().then((f) => { cam.close(); showVideo(f, rec || state.last); }); }
+    clearTimeout(videoCap);
+    const clip = cam?.recording ? cam.stop() : cappedClip;
+    cappedClip = null;
+    if (clip) { const rec = state.rec; clip.then((f) => { cam.close(); showVideo(f, rec || state.last); }); }
     else cam?.close();
     $("camStatus").textContent = ""; return;
   }
@@ -430,8 +470,9 @@ async function setCamera(on, facing) {
   $("camStatus").textContent = "Opening the camera…";
   try {
     await cam.open(facing);
-    $("camStatus").textContent = state.rec ? "" : "Camera ready. Recording starts with Start brew.";
-    if (state.rec || state.armed) cam.start();
+    $("camView").classList.remove("hidden");
+    $("camStatus").textContent = "Camera ready. Recording starts with Start brew.";
+    if (state.rec || state.armed) recordNow();
   } catch (err) {
     $("camStatus").textContent = err?.name === "NotAllowedError"
       ? "Camera blocked. Allow it when asked, or in iPhone Settings → Bluefy → Camera."

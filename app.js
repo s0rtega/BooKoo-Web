@@ -6,6 +6,7 @@ import { analyseBrew, brewSummary, BAND, LIFT_DROP } from "./analysis.js";
 import { coachBrew, historyEntry, readBeanLabel, DEFAULT_PLAN } from "./coach.js";
 import { COFFEE_FIELDS, daysOffRoast, restNote, coffeeTitle, coffeeStats, coffeeForCoach, mergeLabel } from "./coffees.js";
 import { TASTING_STEPS, FLAVOUR_GROUPS, TRAINING } from "./tasting.js";
+import { BrewCamera, cameraSupported } from "./video.js";
 import { GRINDERS, grinderSetting, kultraDial } from "./grinders.js";
 import { DRIPPERS, dripperName, normalizeRecipe, recipeWater, recipeLink, recipesFromHash, recipeFromCoaching, byDripper } from "./recipes.js";
 import { SENSORY, VARIABLES, sensoryWords, parseValues, diffBrews, describeChanges,
@@ -27,7 +28,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-03 · grinder settings";
+const APP_VERSION = "2026-12-03 · brew video";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -195,6 +196,7 @@ function startBrew() {
   primeSpeech();
   state.last = null;
   $("result").classList.add("hidden");
+  $("videoOut").classList.add("hidden");
   if ($("autostart").checked) {
     send(CMD.tare);
     send(CMD.timerReset);
@@ -207,6 +209,7 @@ function startBrew() {
   }
   toggleBrewButtons(true);
   keepScreenOn(true);
+  if (cam?.on) { try { cam.start(); $("camStatus").textContent = "● Recording"; } catch (err) { $("camStatus").textContent = `Video not recording: ${err.message}`; } }
 }
 
 function beginRecording(fromWater) {
@@ -234,7 +237,10 @@ function stopBrew() {
   toggleBrewButtons(false);
   keepScreenOn(false);
   setStatus(state.link ? `Connected to ${state.link.name}` : "Not connected");
+  const clip = cam?.recording ? cam.stop() : null;
+  if (clip) $("camStatus").textContent = "";
   if (!rec || rec.points.length < 5) return;
+  if (clip) clip.then((f) => showVideo(f, rec));
   state.last = rec;
   state.lastId = addHistory(rec).id;
   showResult(rec);
@@ -384,6 +390,78 @@ function renderHistory() {
       <td>${escapeHtml(b.taste?.coffee || b.name || "–")}</td><td>${total.toFixed(0)} g</td><td>${rating}</td>
       <td><button data-view="${i}">Open</button> <button data-dl="${i}">.json</button> <button data-del="${i}" title="Delete">✕</button></td></tr>`;
   }).join("") : `<tr><td colspan="5" class="note">No brews yet.</td></tr>`;
+}
+
+// ------------------------------------------------------------------ brew video
+let cam = null;
+
+/** What the video shows on top of the camera: time, grams, pour rate and the plan's target. */
+function drawOverlay(ctx, w, h) {
+  const L = state.live, rec = state.rec;
+  const t = rec ? (performance.now() - rec.t0) / 1000 * rec.speed : 0;
+  const pace = rec && state.plan.length ? pacing(state.plan, t, L.grams ?? 0) : null;
+  const fs = Math.round(Math.max(w, h) / 26), pad = Math.round(fs * 0.5), bandH = fs * 2 + pad * 3;
+  ctx.fillStyle = "rgba(0,0,0,0.55)";
+  ctx.fillRect(0, h - bandH, w, bandH);
+  ctx.fillStyle = "#fff"; ctx.textBaseline = "top";
+  ctx.font = `600 ${fs}px -apple-system, system-ui, sans-serif`;
+  const g = L.grams == null ? "–" : `${L.grams.toFixed(1)} g`;
+  const f = L.flowS == null ? "–" : `${Math.max(0, L.flowS).toFixed(1)} g/s`;
+  ctx.fillText(`${rec ? fmtTime(t) : state.armed ? "waiting for water" : "ready"}   ${g}   ${f}`, pad, h - bandH + pad);
+  ctx.font = `${Math.round(fs * 0.75)}px -apple-system, system-ui, sans-serif`;
+  const line2 = [pace && `target ${Math.round(pace.target)} g (${pace.diff >= 0 ? "+" : ""}${Math.round(pace.diff)})`,
+    rec?.dryAt != null && `bed dry ${fmtTime(rec.dryAt).slice(0, -2)}`, $("name").value.trim()].filter(Boolean).join(" · ");
+  ctx.fillText(line2.slice(0, 80), pad, h - bandH + pad * 2 + fs);
+  if (cam?.recording) { ctx.fillStyle = "#e5383b"; ctx.beginPath(); ctx.arc(w - pad * 2, pad * 2, pad, 0, 7); ctx.fill(); }
+}
+
+async function setCamera(on, facing) {
+  $("camPanel").classList.toggle("hidden", !on);
+  if (!on) { cam?.close(); $("camStatus").textContent = ""; return; }
+  if (!cameraSupported()) {
+    $("camStatus").textContent = "This browser can't record video. Bluefy needs camera access: iPhone Settings → Bluefy → Camera.";
+    return;
+  }
+  cam ??= new BrewCamera($("camView"), drawOverlay);
+  $("camStatus").textContent = "Opening the camera…";
+  try {
+    await cam.open(facing);
+    $("camStatus").textContent = state.rec ? "" : "Camera ready. Recording starts with Start brew.";
+    if (state.rec || state.armed) cam.start();
+  } catch (err) {
+    $("camStatus").textContent = err?.name === "NotAllowedError"
+      ? "Camera blocked. Allow it when asked, or in iPhone Settings → Bluefy → Camera."
+      : `Camera not available: ${err?.message || err}`;
+  }
+}
+
+/** After the brew: save or share the clip, together with the brew's data file for the coach. */
+function showVideo(file, rec) {
+  const box = $("videoOut");
+  if (!file) { box.classList.add("hidden"); return; }
+  const mb = (file.size / 1e6).toFixed(1);
+  const json = () => {
+    const stored = loadHistory().find((b) => (b.id || b.date) === state.lastId);
+    return new File([JSON.stringify(stored || toExportJson(rec), null, 1)], exportFileName(rec, "json"), { type: "application/json" });
+  };
+  box.innerHTML = `<div class="controls"><button id="vShare" class="primary">Save or share video (${mb} MB)</button>
+    <button id="vDl">Download video</button></div>
+    <p class="note" style="margin:0">Share sends the video and this brew's .json together, e.g. to Files or AirDrop, for <i>/analyze-brew</i> in Claude Code.
+      The video is only kept until the next brew or a reload.</p>`;
+  box.classList.remove("hidden");
+  $("vDl").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+  };
+  $("vShare").onclick = async () => {
+    const both = [file, json()];
+    try {
+      if (navigator.canShare?.({ files: both })) return void await navigator.share({ files: both, title: file.name });
+      if (navigator.canShare?.({ files: [file] })) return void await navigator.share({ files: [file], title: file.name });
+    } catch (err) { if (err?.name === "AbortError") return; }
+    $("vDl").onclick();
+  };
 }
 
 function download(name, text, type) {
@@ -945,6 +1023,7 @@ async function runCoach() {
 /** Open a brew from the history: its curve, per-pour table, tasting form (filled in if tasted) and coaching. */
 function openBrew(b) {
   if (state.rec) return;
+  $("videoOut").classList.add("hidden");
   const rec = {
     startedAt: b.date, points: (b.points || []).map((p) => ({ t: p.time, g: p.weight, flow: p.flowRate ?? 0, ms: p.scaleMs ?? null })),
     events: b.autoEvents || [], name: b.name || "", dose: b.dose ?? null, planText: b.plan || "", scale: b.scale || "",
@@ -1513,6 +1592,8 @@ $("start").onclick = startBrew;
 $("stop").onclick = stopBrew;
 $("dry").onclick = markDry;
 $("tare").onclick = () => send(CMD.tare);
+$("camOn").onchange = (e) => setCamera(e.target.checked);
+$("camFlip").onclick = () => cam?.on && !cam.recording && setCamera(true, cam.facing === "user" ? "environment" : "user");
 $("reset").onclick = () => send(CMD.timerReset);
 $("smoothing").onchange = (e) => send(CMD.flowSmoothing, e.target.checked ? 1 : 0);
 for (const id of ["plan", "dose", "name", "autostart", "targetRate", "dripperG"]) $(id).addEventListener("change", saveSettings);

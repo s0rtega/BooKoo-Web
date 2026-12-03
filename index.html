@@ -47,6 +47,7 @@
   .recipe { display: grid; grid-template-columns: 1fr 110px; gap: 10px; }
   .recipe .wide { grid-column: 1 / -1; }
   .recipe label { align-self: start; }
+  canvas.cam { width: 100%; max-height: 60vh; object-fit: contain; background: #000; border-radius: 8px; }
   .check { display: flex; gap: 6px; align-items: center; color: var(--ink); font-size: 14px; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
   td, th { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; }
@@ -174,6 +175,15 @@
     <button id="reset" disabled>Reset timer</button>
     <label class="check"><input type="checkbox" id="smoothing" disabled> Flow smoothing</label>
     <label class="check"><input type="checkbox" id="autostart" checked> Start when water hits the scale</label>
+    <label class="check"><input type="checkbox" id="camOn"> Record video</label>
+  </section>
+
+  <section class="panel hidden stack" id="camPanel">
+    <canvas id="camView" class="cam"></canvas>
+    <div class="controls"><button id="camFlip">Flip camera</button><span class="note" id="camStatus"></span></div>
+    <p class="note" style="margin:0">Stand the phone up <b>behind the scale, screen towards you</b>: you see the app and the
+      front camera sees the kettle, the stream and the dripper. Recording starts with <i>Start brew</i> and stops with the brew.
+      Time, grams and pour rate are drawn on the video. The video stays on this phone until you save or share it.</p>
   </section>
 
   <section class="panel chart-panel">
@@ -263,6 +273,7 @@
   <section class="panel hidden stack" id="result">
     <h3 id="resultTitle">Last brew</h3>
     <div id="summary"></div>
+    <div id="videoOut" class="hidden"></div>
 
     <h3 style="margin-top:6px">How did it taste?</h3>
     <div class="controls"><button id="guideBtn" class="primary">🎓 Guide me through tasting</button>

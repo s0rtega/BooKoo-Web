@@ -1133,6 +1133,7 @@ async function shareRecipe(r) {
 
 /** A link ending in #recipe=… : show what it contains and let the brewer add it. */
 function handleRecipeLink() {
+  state.importHref = location.href;
   let rs;
   try { rs = recipesFromHash(location.hash); } catch (err) { rs = null; showImport(null, err.message); }
   if (rs === null || rs.length) history.replaceState(null, "", location.pathname + location.search);
@@ -1148,7 +1149,12 @@ function showImport(rs, error) {
     return;
   }
   const known = loadRecipes();
+  // links tapped on an iPhone open in Safari, but the scale app (and its saved data) lives in Bluefy
+  const wrongBrowser = !("bluetooth" in navigator) && !state.link;
   box.innerHTML = `<h3 style="margin:0">${rs.length > 1 ? `${rs.length} recipes` : "A recipe"} from a link</h3>
+    ${wrongBrowser ? `<div class="warnbox"><b>This browser can't reach the scale.</b> On iPhone, links open in Safari, and recipes added here
+      stay in Safari. To have them in Bluefy, copy the link and paste it into Bluefy's address bar.
+      <div class="controls" style="margin-top:6px"><button id="riCopy">Copy link for Bluefy</button><span class="status" id="riCopied"></span></div></div>` : ""}
     ${rs.map((r) => `<div class="recipe-card"><div class="t">${e(r.name)} <span class="note">· ${e(dripperName(r.dripper))}</span></div>
       <div class="note">${e(recipeSummary(r))}</div><div class="plan-text">${e(r.plan)}</div>
       ${r.notes ? `<div>${e(r.notes)}</div>` : ""}${r.source ? `<div class="note">From: ${e(r.source)}</div>` : ""}
@@ -1164,6 +1170,10 @@ function showImport(rs, error) {
     done(`Loaded “${r.name}”.${r.grind ? ` Set the grinder to ${r.grind}` : ""}${r.waterC ? ` and the kettle to ${r.waterC} °C` : ""}.`);
   };
   $("riNo").onclick = () => box.classList.add("hidden");
+  if ($("riCopy")) $("riCopy").onclick = async () => {
+    try { await navigator.clipboard.writeText(state.importHref); $("riCopied").textContent = "Copied. Now open Bluefy and paste it."; }
+    catch { $("riCopied").innerHTML = `<input type="text" readonly value="${escapeHtml(state.importHref)}" onclick="this.select()">`; }
+  };
 }
 
 function initRecipes() {

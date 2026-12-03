@@ -26,7 +26,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-03 · recipes";
+const APP_VERSION = "2026-12-03 · wide charts";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -455,8 +455,8 @@ function drawChart(rec, tNow) {
   const col = (n) => css.getPropertyValue(n).trim();
   const plan = rec ? parsePlan(rec.planText) : state.plan;
   const pts = rec ? rec.points : [];
-  const L = 40, R = 40, T = 10, B = 24;
-  const tMax = Math.max(60, (plan.at(-1)?.t || 0) * 1.08, tNow + 10);
+  const L = 30, R = 14, T = 10, B = 24; // just room for the labels: the plot gets the rest of the width
+  const tMax = Math.max(60, (plan.at(-1)?.t || 0) * 1.03, tNow + 5);
   const gMax = Math.max(50, ...plan.map((p) => p.g), ...pts.map((p) => p.g)) * 1.1;
   const X = (t) => L + (t / tMax) * (W - L - R);
   const Yg = (g) => H - B - (g / gMax) * (H - T - B);
@@ -464,9 +464,9 @@ function drawChart(rec, tNow) {
   const step = tMax > 150 ? 30 : 15;
   for (let s = 0; s <= tMax; s += step) {
     c.beginPath(); c.moveTo(X(s), T); c.lineTo(X(s), H - B); c.stroke();
-    c.fillText(fmtTime(s).slice(0, -2), X(s) - 12, H - 7);
+    c.fillText(fmtTime(s).slice(0, -2), Math.min(X(s) - 12, W - 26), H - 7);
   }
-  for (let g = 0; g <= gMax; g += gMax > 200 ? 50 : 25) c.fillText(`${g}`, 6, Yg(g) + 4);
+  for (let g = 0; g <= gMax; g += gMax > 200 ? 50 : 25) c.fillText(`${g}`, 2, Yg(g) + 4);
   // plan
   if (plan.length) {
     c.strokeStyle = col("--plan"); c.setLineDash([5, 4]); c.beginPath(); c.moveTo(X(0), Yg(0));
@@ -516,7 +516,7 @@ function drawFlowChart(rec, tNow, tMax) {
   const pts = rec ? rec.points : [];
   const fs = pts.length ? smoothFlow(pts) : [];
   const target = rec ? (rec.targetRate ?? state.targetRate) : state.targetRate;
-  const L = 40, R = 40, T = 8, B = 22;
+  const L = 30, R = 14, T = 8, B = 22;
   const fMax = Math.ceil(Math.max(8, (target || 0) * 1.6, ...fs) * 1.1);
   const X = (t) => L + (t / tMax) * (W - L - R);
   const Y = (f) => H - B - (Math.max(0, f) / fMax) * (H - T - B);
@@ -524,16 +524,16 @@ function drawFlowChart(rec, tNow, tMax) {
   const step = tMax > 150 ? 30 : 15;
   for (let s = 0; s <= tMax; s += step) {
     c.strokeStyle = col("--line"); c.beginPath(); c.moveTo(X(s), T); c.lineTo(X(s), H - B); c.stroke();
-    c.fillStyle = col("--muted"); c.fillText(fmtTime(s).slice(0, -2), X(s) - 12, H - 6);
+    c.fillStyle = col("--muted"); c.fillText(fmtTime(s).slice(0, -2), Math.min(X(s) - 12, W - 26), H - 6);
   }
   const fStep = fMax > 12 ? 4 : 2;
-  for (let f = 0; f <= fMax; f += fStep) c.fillText(`${f}`, 10, Y(f) + 4);
+  for (let f = 0; f <= fMax; f += fStep) c.fillText(`${f}`, 2, Y(f) + 4);
   if (target) {
     c.globalAlpha = 0.16; c.fillStyle = col("--ok");
     c.fillRect(L, Y(target * (1 + BAND)), W - L - R, Y(target * (1 - BAND)) - Y(target * (1 + BAND)));
     c.globalAlpha = 1; c.strokeStyle = col("--ok"); c.setLineDash([3, 3]);
     c.beginPath(); c.moveTo(L, Y(target)); c.lineTo(W - R, Y(target)); c.stroke(); c.setLineDash([]);
-    c.fillStyle = col("--ok"); c.fillText(`${target}`, W - R + 6, Y(target) + 4);
+    c.fillStyle = col("--ok"); c.textAlign = "right"; c.fillText(`${target} g/s`, W - R - 2, Y(target * (1 + BAND)) - 3); c.textAlign = "left";
   }
   if (fs.length > 1) {
     c.strokeStyle = col("--flow"); c.lineWidth = 2; c.beginPath();

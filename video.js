@@ -79,7 +79,7 @@ export class BrewCamera {
   start() {
     if (!this.on || this.recording) return;
     this.mime = pickMime();
-    this.src = this.canvas.captureStream ? this.canvas.captureStream(VIDEO.fps) : this.stream;
+    this.useCanvas = !!this.canvas.captureStream;
     this.parts = [];
     this.startedAt = new Date();
     this.partS = VIDEO.firstPartS;
@@ -92,13 +92,17 @@ export class BrewCamera {
    * and the bytes per second of each part sets the length of the next.
    */
   newPart() {
-    const rec = new MediaRecorder(this.src, { ...(this.mime ? { mimeType: this.mime } : {}), videoBitsPerSecond: VIDEO.bitrate });
+    // each part records its own capture of the canvas: on iPhone a second recorder on a stream that another
+    // recorder used can come out frozen
+    const src = this.useCanvas ? this.canvas.captureStream(VIDEO.fps) : this.stream;
+    const rec = new MediaRecorder(src, { ...(this.mime ? { mimeType: this.mime } : {}), videoBitsPerSecond: VIDEO.bitrate });
     const chunks = [], t0 = performance.now();
     let bytes = 0, streaming = false;
     const roll = () => { if (rec === this.recorder && rec.state === "recording") { rec.stop(); this.newPart(); } };
     const done = new Promise((ok) => {
       rec.onstop = () => {
         clearTimeout(timer);
+        if (src !== this.stream) src.getTracks().forEach((t) => t.stop());
         const type = rec.mimeType || this.mime || "video/mp4";
         const blob = chunks.length ? new Blob(chunks, { type: type.split(";")[0] }) : null;
         const secs = (performance.now() - t0) / 1000;

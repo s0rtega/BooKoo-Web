@@ -1,7 +1,7 @@
 // Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pourSteps, cuesFromPlan, scaleRecipe, steadyWeight, doseAdvice } from "../guide.js";
+import { pourSteps, cuesFromPlan, scaleRecipe, steadyWeight, doseAdvice, withHolds } from "../guide.js";
 
 test("pour steps: each pour starts when the previous point's time is reached; flat stretches are waits", () => {
   assert.deepEqual(pourSteps("0:10=30,0:30=30,1:13=250").map((s) => [s.from, s.to, s.startAt, s.endBy]), [[0, 30, 0, 10], [30, 250, 30, 73]]);
@@ -73,4 +73,12 @@ test("pace tones only after 2 s outside the band, at most every 4.5 s, and never
   assert.equal(paceTone(9.6, 2, 5, m), null); // 2 s out, but a tone 2.9 s ago
   assert.equal(paceTone(11.3, 2, 5, m), "slow");
   assert.equal(paceTone(12, 0.2, 5, m), null);
+});
+
+test("withHolds: pours start at the recipe's cues, not at the previous checkpoint", () => {
+  const cues = [{ at: "0:00", say: "Bloom" }, { at: "0:45", say: "Pour to 120" }, { at: "1:00", say: "Get the other kettle" }, { at: "1:10", say: "Water to 180" }];
+  const h = withHolds("0:10=50,0:55=120,1:40=180", cues);
+  assert.equal(h, "0:10=50,0:45=50,0:55=120,1:10=120,1:40=180");
+  assert.deepEqual(pourSteps(h).map((s) => s.startAt), [0, 45, 70]);
+  assert.equal(withHolds("0:45=45,1:15=120", []), "0:45=45,1:15=120");
 });

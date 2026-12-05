@@ -148,22 +148,31 @@
   <section class="panel">
     <details id="howTo">
       <summary>How to record a brew</summary>
+      <p class="note" style="margin:6px 0 2px"><b>Once</b></p>
       <ol class="steps">
-        <li><b>Connect</b> the scale (Connect scale). The first time, weigh your dripper with a rinsed paper and enter it in
-          <i>Dripper + wet paper</i> below.</li>
-        <li><b>Set up the brew:</b> pick the coffee and the recipe, then tap <b>Weigh</b> next to Dose and weigh the beans
-          on the scale (it says how many beans to add or take out). Grind them.</li>
-        <li><b>Put everything on the scale:</b> server, dripper with the rinsed paper, and the ground coffee in it.</li>
-        <li><b>Tap Start brew.</b> The scale tares itself, and recording starts the moment water hits the coffee. Keep
-          <i>Start when water hits the scale</i> ticked.</li>
+        <li><b>Connect</b> the scale (Connect scale).</li>
+        <li><b>Weigh your dripper:</b> rinse a paper in the dripper, pour the rinse water away, put the dripper alone on the
+          scale and type the grams in <i>Dripper + wet paper</i> (under the recipe). This is what lets the app work out your drink weight when you lift it off.</li>
+        <li>iPhone: set <i>Settings → Display &amp; Brightness → Auto-Lock</i> to 5 minutes or Never, or the screen locks mid-brew and the video and guide stop.</li>
+      </ol>
+      <p class="note" style="margin:10px 0 2px"><b>Each brew</b></p>
+      <ol class="steps">
+        <li><b>Pick</b> the coffee and the recipe. Heat the water.</li>
+        <li><b>Dose:</b> put an <i>empty</i> cup on the scale, then tap <b>Weigh</b> (it tares by itself). Add beans until it says
+          on target. Grind them.</li>
+        <li><b>Rinse</b> the paper in the dripper and pour the rinse water away.</li>
+        <li><b>Build the stack on the scale:</b> server at the bottom, dripper with the paper on top, ground coffee in it.
+          Level the bed. Prop the phone up and turn the camera on if you want a video.</li>
+        <li><b>Tap Start brew.</b> The scale tares to 0 with everything on it and the status says <i>Waiting for water</i>.
+          Don't touch the scale now. The timer and the recording start the moment water hits the coffee.</li>
         <li><b>Pour</b> following the steps: "Pour to 120 g" with the grams to go, then "Wait" with a countdown.
           With <i>Tones</i> on, keep your eyes on the coffee: a double beep means a few grams left (stop soon),
           3-2-1 ticks then a long beep mean pour now, a low tone means pour faster and a high one slower. Silence is good.
           Don't lean on the scale or rest the kettle on it. A swirl is fine.</li>
         <li>When the water has drained and the bed looks dry, tap <b>Bed dry</b>.</li>
         <li><b>Lift the dripper off</b> the server and put it aside. The recording stops by itself after about 3 seconds
-          (or tap Stop brew).</li>
-        <li><b>Taste:</b> tap <i>Guide me through tasting</i>, then <i>Coach this brew</i> or <i>Save tasting only</i>.</li>
+          (or tap Stop brew). Leave the server on the scale until it stops.</li>
+        <li><b>Taste and rate:</b> tap a number from 1 to 10 (or <i>Guide me through tasting</i>), then <i>Coach this brew</i> or <i>Save tasting only</i>.</li>
       </ol>
     </details>
   </section>
@@ -179,6 +188,8 @@
   </section>
 
   <section class="panel controls">
+    <p id="wakeNote" class="note err hidden" style="flex-basis:100%;margin:0">This browser can't keep the screen on: if the phone
+      locks, the video freezes and the guide stops. Before brewing, set iPhone Settings → Display &amp; Brightness → Auto-Lock to 5 minutes or Never.</p>
     <button id="start" class="primary" disabled>Start brew</button>
     <button id="dry" class="dry hidden" title="Tap when the water has drained and the bed looks dry">Bed dry</button>
     <button id="stop" class="stop hidden">Stop brew</button>

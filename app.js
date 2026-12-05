@@ -8,7 +8,7 @@ import { COFFEE_FIELDS, daysOffRoast, restNote, coffeeTitle, coffeeStats, coffee
 import { TASTING_STEPS, FLAVOUR_GROUPS, TRAINING } from "./tasting.js";
 import { BrewCamera, cameraSupported } from "./video.js";
 import { Beeper } from "./sounds.js";
-import { pourSteps, cuesFromPlan, scaleRecipe, steadyWeight, doseAdvice, PourGuide, paceTone } from "./guide.js";
+import { pourSteps, cuesFromPlan, scaleRecipe, withHolds, steadyWeight, doseAdvice, PourGuide, paceTone } from "./guide.js";
 import { DRILLS, scoreSteady, StopDrill, scoreStops, scorePulses, practiceStats } from "./practice.js";
 import { TIERS, compactHistory, brewTotal, buildBackup, planRestore, backupDue } from "./storage.js";
 import { GRINDERS, grinderSetting, kultraDial } from "./grinders.js";
@@ -34,7 +34,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-05 · save panel";
+const APP_VERSION = "2026-12-05 · guide waits";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -252,7 +252,7 @@ function beginRecording(fromWater) {
   state.rec = {
     startedAt: new Date().toISOString(), t0: performance.now(), speed: state.link?.speed || 1,
     points: [], events: [], name: $("name").value.trim(), dose: Number($("dose").value) || null,
-    planText: $("plan").value.trim(), scale: state.link?.name || "", targetRate: state.targetRate,
+    planText: effectivePlanText(), scale: state.link?.name || "", targetRate: state.targetRate,
     coffeeId: $("coffeeSel").value || null,
     dripper: $("dripper").value || null, recipeId: state.recipeId || null,
     doseWeighed: state.doseWeighed != null && Math.abs(state.doseWeighed - Number($("dose").value)) < 0.05,
@@ -839,13 +839,20 @@ function setStatus(text) {
   $("status").textContent = text + (state.link && b !== null ? ` · battery ${b}%` : "");
 }
 
-let wakeLock = null;
+let wakeLock = null, wantAwake = false;
+/** Keep the phone's screen on while brewing: if it locks, the video and the guide stop. */
 async function keepScreenOn(on) {
+  wantAwake = on;
   try {
-    if (on && "wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen");
-    else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
-  } catch { /* not critical */ }
+    if (on && "wakeLock" in navigator) { wakeLock = await navigator.wakeLock.request("screen"); $("wakeNote").classList.add("hidden"); }
+    else if (on) throw new Error("no wake lock");
+    else if (wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch {
+    if (on) $("wakeNote").classList.remove("hidden");
+  }
 }
+// iOS drops the lock when the app is hidden (a call, the share sheet): take it again on return
+document.addEventListener("visibilitychange", () => { if (wantAwake && document.visibilityState === "visible") keepScreenOn(true); });
 
 let keepAwakeTimer = null;
 function onConnected(link) {
@@ -872,8 +879,11 @@ function onDisconnected(msg) {
   setStatus(msg);
 }
 
+/** The plan the guide, the chart and the pace use: the plan box, with the waits the recipe's cues imply. */
+const effectivePlanText = () => withHolds($("plan").value, state.cues);
+
 function saveSettings() {
-  state.plan = parsePlan($("plan").value);
+  state.plan = parsePlan(effectivePlanText());
   state.targetRate = Number($("targetRate").value) > 0 ? Number($("targetRate").value) : null;
   const dose = Number($("dose").value);
   const last = state.plan.at(-1);

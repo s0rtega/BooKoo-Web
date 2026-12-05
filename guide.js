@@ -1,6 +1,6 @@
 // Pour steps from a plan, scaling a recipe to another dose, and weighing the dose on the scale.
 // Pure functions and data, no browser APIs.
-import { parsePlan, fmtTime } from "./protocol.js";
+import { parsePlan, parseTime, fmtTime } from "./protocol.js";
 
 /**
  * The plan as pour steps. A plan point "1:15=120" means: be at 120 g by 1:15. A pour starts when the
@@ -19,6 +19,27 @@ export function pourSteps(plan) {
 }
 
 const mmss = (s) => fmtTime(s).slice(0, -2);
+
+const POUR_CUE = /pour|water|bloom|\bto\b/i;
+/**
+ * A plan point says when a pour should be finished ("0:55=120"), not when it starts, so a recipe like the 4:6
+ * (pours start at 0:45, finish by 0:55) reads as one slow ramp from the bloom. When a spoken cue about pouring
+ * falls inside a stretch, that's when the pour starts: add a hold (same grams as before) at that time.
+ * Returns the plan text, unchanged when no cue applies.
+ */
+export function withHolds(plan, cues = []) {
+  const pts = Array.isArray(plan) ? plan : parsePlan(plan);
+  const starts = (cues || []).filter((c) => POUR_CUE.test(c?.say || "")).map((c) => parseTime(c.at)).filter(Number.isFinite).sort((a, b) => a - b);
+  const out = [];
+  let prev = { t: 0, g: 0 };
+  for (const p of pts) {
+    const c = starts.find((x) => x > prev.t + 0.5 && x < p.t - 1);
+    if (c != null && p.g > prev.g + 0.5 && out.length < 29) out.push({ t: c, g: prev.g });
+    out.push(p);
+    prev = p;
+  }
+  return out.map((p) => `${mmss(p.t)}=${p.g}`).join(",");
+}
 /** Spoken cues that follow the plan: "Pour to 120" at the start of each pour. */
 export function cuesFromPlan(plan) {
   return pourSteps(plan).map((s) => ({ at: mmss(s.startAt), say: s.i === 0 ? `Bloom, pour to ${Math.round(s.to)}` : `Pour to ${Math.round(s.to)}` }));
@@ -35,7 +56,7 @@ export function scaleRecipe(r, dose) {
   if (!(from > 0)) throw new Error("This recipe has no dose to scale from.");
   if (!(to >= 5 && to <= 60)) throw new Error("Pick a dose between 5 and 60 g.");
   const k = to / from;
-  const pts = parsePlan(r.plan);
+  const pts = parsePlan(withHolds(r.plan, r.cues)); // keep the recipe's waits: the cues are regenerated below
   const total = pts.at(-1)?.g || 0;
   const plan = pts.map((p) => `${mmss(p.t)}=${p.g === total ? Math.round(total * k) : round5(p.g * k)}`).join(",");
   const warnings = [];

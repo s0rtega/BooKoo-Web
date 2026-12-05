@@ -10,15 +10,25 @@ export function pickMime(isSupported = (t) => globalThis.MediaRecorder?.isTypeSu
 }
 
 /** Fit (w, h) inside a box whose long side is `max`, keeping the aspect ratio and even sizes (encoders need them). */
-export function fitSize(w, h, max = 960) {
+export function fitSize(w, h, max = VIDEO.maxSide) {
   const k = Math.min(1, max / Math.max(w, h));
   const even = (x) => Math.max(2, Math.round(x * k / 2) * 2);
   return { w: even(w), h: even(h) };
 }
 
-export const videoName = (date = new Date(), mime = "video/mp4") => {
+/**
+ * Small enough to send in a chat (20 MB limit) yet clear enough to see the stream, the pour pattern and the bed:
+ * 640 px, 15 frames/s, ~0.7 Mbit/s ≈ 15 MB for 3 minutes. If the phone's encoder ignores the bitrate,
+ * the clip is cut into parts of at most partBytes, each a normal video file.
+ */
+export const VIDEO = { maxSide: 640, fps: 15, bitrate: 700_000, partBytes: 18_000_000, firstPartS: 45 };
+
+/** Seconds of video that fit in one part at this data rate (bytes per second), with a margin. */
+export const partLength = (bytesPerS) => Math.max(20, Math.min(600, Math.floor(VIDEO.partBytes * 0.85 / Math.max(1, bytesPerS))));
+
+export const videoName = (date = new Date(), mime = "video/mp4", part = 0) => {
   const p = (n) => String(n).padStart(2, "0");
-  return `brew-${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}-${p(date.getHours())}${p(date.getMinutes())}.${mime.includes("webm") ? "webm" : "mp4"}`;
+  return `brew-${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}-${p(date.getHours())}${p(date.getMinutes())}${part ? `-part${part}` : ""}.${mime.includes("webm") ? "webm" : "mp4"}`;
 };
 
 export const cameraSupported = () => !!(navigator.mediaDevices?.getUserMedia && globalThis.MediaRecorder);
@@ -68,26 +78,54 @@ export class BrewCamera {
   /** Start recording what the canvas shows (camera + numbers). Falls back to the plain camera if the canvas can't be captured. */
   start() {
     if (!this.on || this.recording) return;
-    const mime = pickMime();
-    const src = this.canvas.captureStream ? this.canvas.captureStream(30) : this.stream;
-    this.mime = mime || "video/mp4";
-    this.chunks = [];
+    this.mime = pickMime();
+    this.src = this.canvas.captureStream ? this.canvas.captureStream(VIDEO.fps) : this.stream;
+    this.parts = [];
     this.startedAt = new Date();
-    this.recorder = new MediaRecorder(src, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: 2_000_000 });
-    this.recorder.ondataavailable = (e) => { if (e.data?.size) this.chunks.push(e.data); };
-    this.recorder.start(1000);
+    this.partS = VIDEO.firstPartS;
+    this.newPart();
   }
 
-  /** Stop and hand back the clip as a File (null if nothing was recorded). */
-  stop() {
-    if (!this.recording) return Promise.resolve(null);
-    return new Promise((ok) => {
-      this.recorder.onstop = () => {
-        const type = this.recorder.mimeType || this.mime;
-        ok(this.chunks.length ? new File(this.chunks, videoName(this.startedAt, type), { type: type.split(";")[0] }) : null);
-        this.chunks = [];
+  /**
+   * One MediaRecorder per part: each part is a complete, playable file. A part ends when its data nears
+   * partBytes. Some recorders (Chrome's MP4) only hand over data at the end: then parts are cut by time,
+   * and the bytes per second of each part sets the length of the next.
+   */
+  newPart() {
+    const rec = new MediaRecorder(this.src, { ...(this.mime ? { mimeType: this.mime } : {}), videoBitsPerSecond: VIDEO.bitrate });
+    const chunks = [], t0 = performance.now();
+    let bytes = 0, streaming = false;
+    const roll = () => { if (rec === this.recorder && rec.state === "recording") { rec.stop(); this.newPart(); } };
+    const done = new Promise((ok) => {
+      rec.onstop = () => {
+        clearTimeout(timer);
+        const type = rec.mimeType || this.mime || "video/mp4";
+        const blob = chunks.length ? new Blob(chunks, { type: type.split(";")[0] }) : null;
+        const secs = (performance.now() - t0) / 1000;
+        if (blob && secs > 5) this.partS = partLength(blob.size / secs);
+        ok(blob);
       };
-      this.recorder.stop();
     });
+    rec.ondataavailable = (e) => {
+      if (!e.data?.size) return;
+      chunks.push(e.data); bytes += e.data.size;
+      if (e.data.size > 2048 && performance.now() - t0 < 4000) { streaming = true; clearTimeout(timer); }
+      if (bytes >= VIDEO.partBytes) roll();
+    };
+    // if no data has arrived after 4 s, this recorder holds it all until the end: cut by time
+    const timer = setTimeout(() => { if (!streaming) setTimeout(roll, Math.max(0, this.partS * 1000 - 4000)); }, 4000);
+    this.parts.push(done);
+    this.recorder = rec;
+    rec.start(1000);
+  }
+
+  /** Stop and hand back the clip as a list of Files (one, or several parts), or null if nothing was recorded. */
+  async stop() {
+    if (!this.recording) return null;
+    this.recorder.stop();
+    const blobs = (await Promise.all(this.parts)).filter(Boolean);
+    this.parts = [];
+    if (!blobs.length) return null;
+    return blobs.map((b, i) => new File([b], videoName(this.startedAt, b.type, blobs.length > 1 ? i + 1 : 0), { type: b.type }));
   }
 }

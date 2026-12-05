@@ -34,7 +34,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-05 · tones fix";
+const APP_VERSION = "2026-12-05 · smaller video";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -570,32 +570,32 @@ async function setCamera(on, facing) {
 }
 
 /** After the brew: save or share the clip, together with the brew's data file for the coach. */
-function showVideo(file, rec) {
+function showVideo(files, rec) {
   const box = $("videoOut");
-  if (!file) { box.classList.add("hidden"); return; }
-  const mb = (file.size / 1e6).toFixed(1);
+  files = Array.isArray(files) ? files : files ? [files] : [];
+  if (!files.length) { box.classList.add("hidden"); return; }
+  const mb = (f) => (f.size / 1e6).toFixed(1);
   const json = () => {
     const stored = loadHistory().find((b) => (b.id || b.date) === state.lastId);
     return new File([JSON.stringify(stored || toExportJson(rec), null, 1)], exportFileName(rec, "json"), { type: "application/json" });
   };
-  box.innerHTML = `<div class="controls"><button id="vShare" class="primary">Save or share video (${mb} MB)</button>
-    <button id="vDl">Download video</button></div>
-    <p class="note" style="margin:0">Share sends the video and this brew's .json together, e.g. to Files or AirDrop, for <i>/analyze-brew</i> in Claude Code.
-      The video is only kept until the next brew or a reload.</p>`;
+  const many = files.length > 1;
+  box.innerHTML = `<div class="controls">${files.map((f, i) =>
+      `<button data-share="${i}" class="${i ? "" : "primary"}">${many ? `Share part ${i + 1}` : "Save or share video"} (${mb(f)} MB)</button>`).join("")}
+    <button id="vJson">Share brew .json</button><button id="vDl">Download${many ? " all" : ""}</button></div>
+    <p class="note" style="margin:0">${many ? `The video is in ${files.length} parts, each under 20 MB, so each can be sent in a chat on its own. ` : ""}
+      Send it with this brew's .json for <i>/analyze-brew</i> in Claude Code. The video is only kept until the next brew or a reload.</p>`;
   box.classList.remove("hidden");
-  $("vDl").onclick = () => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(file); a.download = file.name; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
-  };
-  $("vShare").onclick = async () => {
-    const both = [file, json()];
+  const save = (f) => { const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60_000); };
+  const share = async (list) => {
     try {
-      if (navigator.canShare?.({ files: both })) return void await navigator.share({ files: both, title: file.name });
-      if (navigator.canShare?.({ files: [file] })) return void await navigator.share({ files: [file], title: file.name });
+      if (navigator.canShare?.({ files: list })) return void await navigator.share({ files: list, title: list[0].name });
     } catch (err) { if (err?.name === "AbortError") return; }
-    $("vDl").onclick();
+    list.forEach(save);
   };
+  $("vDl").onclick = () => files.forEach(save);
+  $("vJson").onclick = () => share([json()]);
+  for (const b of box.querySelectorAll("[data-share]")) b.onclick = () => share([files[Number(b.dataset.share)]]);
 }
 
 function selectOnTap(el) { const i = el.querySelector("input"); i?.addEventListener("click", () => i.select()); }

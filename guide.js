@@ -20,7 +20,24 @@ export function pourSteps(plan) {
 
 const mmss = (s) => fmtTime(s).slice(0, -2);
 
-const POUR_CUE = /pour|water|bloom|\bto\b/i;
+/**
+ * A plan from pour windows ({start, end, toG}): flat while you wait, then a ramp across each window.
+ *   [{start:"0:45", end:"1:00", toG:120}, …] → "…,0:45=45,1:00=120,…"
+ */
+export function planFromSteps(steps) {
+  const out = [];
+  let prev = { t: 0, g: 0 };
+  for (const s of steps || []) {
+    const a = parseTime(s.start), b = parseTime(s.end);
+    if (!(b > a) || !(s.toG > prev.g)) continue;
+    if (a > prev.t + 0.5) out.push({ t: a, g: prev.g });
+    out.push({ t: b, g: s.toG });
+    prev = { t: b, g: s.toG };
+  }
+  return out.map((p) => `${mmss(p.t)}=${p.g}`).join(",");
+}
+
+const POUR_CUE = /pour|water|bloom|\bto\b|spiral|circle|centre|center|middle|finish by/i;
 /**
  * A plan point says when a pour should be finished ("0:55=120"), not when it starts, so a recipe like the 4:6
  * (pours start at 0:45, finish by 0:55) reads as one slow ramp from the bloom. When a spoken cue about pouring
@@ -56,7 +73,8 @@ export function scaleRecipe(r, dose) {
   if (!(from > 0)) throw new Error("This recipe has no dose to scale from.");
   if (!(to >= 5 && to <= 60)) throw new Error("Pick a dose between 5 and 60 g.");
   const k = to / from;
-  const pts = parsePlan(withHolds(r.plan, r.cues)); // keep the recipe's waits: the cues are regenerated below
+  // keep the recipe's waits: from its pour windows, or else its cues (the cues are regenerated below)
+  const pts = parsePlan(r.steps?.length ? planFromSteps(r.steps) : withHolds(r.plan, r.cues));
   const total = pts.at(-1)?.g || 0;
   const plan = pts.map((p) => `${mmss(p.t)}=${p.g === total ? Math.round(total * k) : round5(p.g * k)}`).join(",");
   const warnings = [];
@@ -76,6 +94,8 @@ export function scaleRecipe(r, dose) {
       // deeper bed → a little coarser; the grinder setting shown for the recipe includes this
       grindAdjust: Math.round(((Number(r.grindAdjust) || 0) + (k > 1.05 ? 0.3 : k < 0.95 ? -0.2 : 0)) * 10) / 10,
       cues: cuesFromPlan(plan),
+      ...(r.steps?.length ? { steps: r.steps.map((s) => ({ ...s, toG: s.toG === total ? Math.round(total * k) : round5(s.toG * k),
+        ...(s.rateGs ? { rateGs: Math.round(s.rateGs * k * 2) / 2 } : {}) })) } : {}),
       notes: [`Adapted from ${from} g to ${to} g (×${k.toFixed(2)}). ${bed}`.trim(), r.notes || ""].filter(Boolean).join("\n").slice(0, 1000),
       source: (r.source ? `Adapted: ${r.source}` : "Adapted recipe").slice(0, 60),
     },
@@ -131,7 +151,8 @@ export class PourGuide {
       return { phase: "wait", step, toGo: step.to - g, nextIn, events };
     }
     if (step.i > 0) this.once(`${step.i}:go`, events, "go");
-    if (g >= step.to - this.lead) this.once(`${step.i}:stop`, events, "stop");
+    // a double beep a few grams before the target, or at the finish-by time if you're behind
+    if (g >= step.to - this.lead || (step.endBy > step.startAt && t >= step.endBy)) this.once(`${step.i}:stop`, events, "stop");
     return { phase: "pour", step, toGo: Math.max(0, step.to - g), nextIn: null, events };
   }
 }

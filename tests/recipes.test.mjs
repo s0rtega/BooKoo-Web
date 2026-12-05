@@ -66,3 +66,15 @@ test("the coach's next recipe becomes a saved recipe", () => {
   assert.equal(r.source, "In-app coach");
   assert.equal(r.cues.length, 1);
 });
+
+test("normalizeRecipe keeps valid pour windows and drops bad ones", () => {
+  const r = normalizeRecipe({ name: "x", plan: "0:10=45,1:00=120", steps: [
+    { start: "0:00", end: "0:10", toG: 45, rateGs: 5, where: "spiral", extra: "dropped" },
+    { start: "0:45", end: "0:40", toG: 120 },           // ends before it starts
+    { start: "0:45", end: "1:00", toG: 120 },
+    { start: "0:50", end: "1:10", toG: 150 },           // overlaps the previous window
+  ] });
+  assert.deepEqual(r.steps.map((s) => [s.start, s.end, s.toG]), [["0:00", "0:10", 45], ["0:45", "1:00", 120]]);
+  assert.equal(r.steps[0].extra, undefined);
+  assert.equal(normalizeRecipe({ name: "y", plan: "0:10=45" }).steps, undefined);
+});

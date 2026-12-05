@@ -43,6 +43,7 @@ export class BrewCamera {
     this.video = Object.assign(document.createElement("video"), { muted: true, playsInline: true, autoplay: true });
     this.video.setAttribute("playsinline", "");
     this.stream = null; this.recorder = null; this.chunks = []; this.facing = "user"; this.raf = 0;
+    this.problems = []; // what went wrong while recording, for the brewer and the brew file
   }
 
   get on() { return !!this.stream; }
@@ -80,7 +81,7 @@ export class BrewCamera {
     if (!this.on || this.recording) return;
     this.mime = pickMime();
     this.useCanvas = !!this.canvas.captureStream;
-    this.parts = [];
+    this.parts = []; this.finishers = []; this.problems = [];
     this.startedAt = new Date();
     this.partS = VIDEO.firstPartS;
     this.newPart();
@@ -99,17 +100,23 @@ export class BrewCamera {
     const chunks = [], t0 = performance.now();
     let bytes = 0, streaming = false;
     const roll = () => { if (rec === this.recorder && rec.state === "recording") { rec.stop(); this.newPart(); } };
+    let finish;
     const done = new Promise((ok) => {
-      rec.onstop = () => {
+      finish = () => {
+        if (finish.done) return; finish.done = true;
         clearTimeout(timer);
         if (src !== this.stream) src.getTracks().forEach((t) => t.stop());
         const type = rec.mimeType || this.mime || "video/mp4";
         const blob = chunks.length ? new Blob(chunks, { type: type.split(";")[0] }) : null;
         const secs = (performance.now() - t0) / 1000;
         if (blob && secs > 5) this.partS = partLength(blob.size / secs);
+        if (!blob) this.problems.push(`part ${this.parts.length}: the recorder gave no data (${type})`);
         ok(blob);
       };
+      rec.onstop = finish;
     });
+    rec.onerror = (e) => this.problems.push(`recorder error: ${e?.error?.name || ""} ${e?.error?.message || e?.type || ""}`.trim());
+    this.finishers = [...(this.finishers || []), () => finish()];
     rec.ondataavailable = (e) => {
       if (!e.data?.size) return;
       chunks.push(e.data); bytes += e.data.size;
@@ -126,8 +133,11 @@ export class BrewCamera {
   /** Stop and hand back the clip as a list of Files (one, or several parts), or null if nothing was recorded. */
   async stop() {
     if (!this.recording) return null;
-    this.recorder.stop();
+    try { this.recorder.stop(); } catch (err) { this.problems.push(`stop: ${err.name} ${err.message}`); }
+    // some recorders never report that they stopped: after 8 s, keep what they handed over
+    const late = setTimeout(() => { this.problems.push("the recorder didn't finish within 8 s"); (this.finishers || []).forEach((f) => f()); }, 8000);
     const blobs = (await Promise.all(this.parts)).filter(Boolean);
+    clearTimeout(late); this.finishers = [];
     this.parts = [];
     if (!blobs.length) return null;
     return blobs.map((b, i) => new File([b], videoName(this.startedAt, b.type, blobs.length > 1 ? i + 1 : 0), { type: b.type }));

@@ -1,7 +1,7 @@
 // Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pourSteps, cuesFromPlan, scaleRecipe, steadyWeight, doseAdvice, withHolds } from "../guide.js";
+import { pourSteps, cuesFromPlan, scaleRecipe, steadyWeight, doseAdvice, withHolds, planFromSteps } from "../guide.js";
 
 test("pour steps: each pour starts when the previous point's time is reached; flat stretches are waits", () => {
   assert.deepEqual(pourSteps("0:10=30,0:30=30,1:13=250").map((s) => [s.from, s.to, s.startAt, s.endBy]), [[0, 30, 0, 10], [30, 250, 30, 73]]);
@@ -81,4 +81,10 @@ test("withHolds: pours start at the recipe's cues, not at the previous checkpoin
   assert.equal(h, "0:10=50,0:45=50,0:55=120,1:10=120,1:40=180");
   assert.deepEqual(pourSteps(h).map((s) => s.startAt), [0, 45, 70]);
   assert.equal(withHolds("0:45=45,1:15=120", []), "0:45=45,1:15=120");
+});
+
+test("planFromSteps: flat while waiting, a ramp across each pour window", () => {
+  const steps = [{ start: "0:00", end: "0:10", toG: 45 }, { start: "0:45", end: "1:00", toG: 120 }, { start: "1:15", end: "1:27", toG: 180 }];
+  assert.equal(planFromSteps(steps), "0:10=45,0:45=45,1:00=120,1:15=120,1:27=180");
+  assert.deepEqual(pourSteps(planFromSteps(steps)).map((s) => [s.startAt, s.endBy, s.to]), [[0, 10, 45], [45, 60, 120], [75, 87, 180]]);
 });

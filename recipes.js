@@ -34,6 +34,17 @@ export function normalizeRecipe(r) {
   const cues = Array.isArray(r.cues) ? r.cues.slice(0, 20)
     .map((c) => ({ at: clip(c?.at, 8), say: clip(c?.say, 120) }))
     .filter((c) => Number.isFinite(parseTime(c.at)) && c.say) : [];
+  // pour windows: when each pour starts, when it must be finished, to how many grams, how fast and where
+  let prevEnd = -1, prevG = -1;
+  const steps = Array.isArray(r.steps) ? r.steps.slice(0, 20).map((s) => ({
+    start: clip(s?.start, 8), end: clip(s?.end, 8), toG: num(s?.toG, 1, 5000),
+    rateGs: num(s?.rateGs, 0.5, 20), where: clip(s?.where, 80),
+  })).filter((s) => {
+    const a = parseTime(s.start), b = parseTime(s.end);
+    const ok = Number.isFinite(a) && Number.isFinite(b) && a >= 0 && b > a && b <= 3600 && a >= prevEnd - 0.01 && s.toG > prevG;
+    if (ok) { prevEnd = b; prevG = s.toG; }
+    return ok;
+  }) : [];
   return {
     id: clip(r.id, 60) || `r-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     name: clip(r.name, 80) || "Untitled recipe",
@@ -46,6 +57,7 @@ export function normalizeRecipe(r) {
     grindAdjust: num(r.grindAdjust, -3, 3) || 0,
     pourRateGs: num(r.pourRateGs ?? r.targetRate, 0.5, 20),
     cues,
+    ...(steps.length ? { steps } : {}),
     notes: clip(r.notes, 1000),
     source: clip(r.source, 60),
     coffeeId: clip(r.coffeeId, 60) || null,
@@ -70,7 +82,7 @@ const fromB64u = (s) => {
   return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
 };
 
-const SHARE_KEYS = ["name", "dripper", "plan", "doseG", "waterC", "grind", "grindKU", "grindAdjust", "pourRateGs", "cues", "notes", "source"];
+const SHARE_KEYS = ["name", "dripper", "plan", "doseG", "waterC", "grind", "grindKU", "grindAdjust", "pourRateGs", "cues", "steps", "notes", "source"];
 /** A link that adds these recipes to the app. One recipe or several. */
 export function recipeLink(recipes, base) {
   const list = (Array.isArray(recipes) ? recipes : [recipes]).map((r) => {

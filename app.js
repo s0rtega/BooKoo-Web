@@ -6,9 +6,9 @@ import { analyseBrew, brewSummary, BAND, LIFT_DROP, ANALYSIS_VERSION } from "./a
 import { coachBrew, historyEntry, readBeanLabel, DEFAULT_PLAN } from "./coach.js";
 import { COFFEE_FIELDS, daysOffRoast, restNote, coffeeTitle, coffeeStats, coffeeForCoach, mergeLabel } from "./coffees.js";
 import { TASTING_STEPS, FLAVOUR_GROUPS, TRAINING } from "./tasting.js";
-import { BrewCamera, cameraSupported } from "./video.js";
+import { BrewCamera, cameraSupported, pickMime } from "./video.js";
 import { Beeper } from "./sounds.js";
-import { pourSteps, cuesFromPlan, scaleRecipe, withHolds, steadyWeight, doseAdvice, PourGuide, paceTone } from "./guide.js";
+import { pourSteps, cuesFromPlan, scaleRecipe, withHolds, planFromSteps, steadyWeight, doseAdvice, PourGuide, paceTone } from "./guide.js";
 import { DRILLS, scoreSteady, StopDrill, scoreStops, scorePulses, practiceStats } from "./practice.js";
 import { TIERS, compactHistory, brewTotal, buildBackup, planRestore, backupDue } from "./storage.js";
 import { GRINDERS, grinderSetting, kultraDial } from "./grinders.js";
@@ -33,7 +33,7 @@ const store = {
 };
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-05 · clean curve";
+const APP_VERSION = "2026-12-05 · pour windows";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -253,6 +253,7 @@ function showPreBrew() {
 
 function startBrew() {
   endWeigh();
+  state.videoLog = [];
   if (state.practice) finishPractice(true);
   primeAudio();
   state.guide = state.plan.length ? new PourGuide(state.plan) : null;
@@ -324,7 +325,8 @@ function beginRecording(fromWater, lead = [], baselineG = 0) {
     firstWaterAt: fromWater ? new Date(Date.now() - (performance.now() - t0)).toISOString() : null,
     baselineG, // grams on the scale when the water started (coffee added after the tare): not water
     appVersion: APP_VERSION,
-    steps: loadRecipes().find((x) => x.id === state.recipeId)?.steps ?? null,
+    videoLog: state.videoLog?.length ? [...state.videoLog] : undefined, // camera problems while waiting for the water
+    steps: activeRecipe()?.steps ?? null,
     tareEvents: state.arm?.tares || [],
     points: [], events: [], name: $("name").value.trim(), dose: Number($("dose").value) || null,
     planText: effectivePlanText(), scale: state.link?.name || "", targetRate: state.targetRate,
@@ -560,9 +562,23 @@ async function startVideo() {
   if (!cam?.on) await setCamera(true, cam?.facing); // starts recording itself, since a brew is under way
   else recordNow();
 }
+/**
+ * Say what went wrong with the video, in words and with the technical detail (kept with the brew), and offer
+ * the way round it: the Camera app, lined up later with the brew file's firstWaterAt.
+ */
+function videoProblem(what, err) {
+  const detail = typeof err === "object" ? [err?.name, err?.message].filter(Boolean).join(": ") : String(err || "");
+  const info = `${what}${detail ? ` (${detail})` : ""} · recorder ${globalThis.MediaRecorder ? `supports ${pickMime() || "no listed format"}` : "missing"}`;
+  state.videoLog = [...(state.videoLog || []), info].slice(-10);
+  if (state.rec) state.rec.videoLog = state.videoLog;
+  else if (!state.armed && state.lastId) updateHistory(state.lastId, { videoLog: state.videoLog }); // kept in the brew's .json
+  $("camStatus").innerHTML = `<span class="err">${escapeHtml(info)}</span><br>Record with the iPhone Camera app instead: start it before
+    you tap <i>Ready</i>. The brew file keeps the time of the first water, so the video can be lined up with the curve.`;
+}
+
 function recordNow() {
   if (!cam?.on || cam.recording) return;
-  try { cam.start(); } catch (err) { $("camStatus").textContent = `Video not recording: ${err.message}`; return; }
+  try { cam.start(); } catch (err) { videoProblem("Video not recording", err); return; }
   $("camStatus").textContent = "● Recording";
   clearTimeout(videoCap);
   videoCap = setTimeout(async () => {
@@ -578,7 +594,10 @@ function endVideo() {
   cappedClip = null;
   if (!clip && !cam?.on) return null;
   const done = Promise.resolve(clip).then((f) => {
+    const problems = cam?.problems || [];
     cam?.close();
+    if (problems.length || (!f && !state.videoLog?.length)) { setTimeout(() => videoProblem(f ? "The video may be incomplete" : "No video was recorded", { message: problems.join("; ") }), 0); }
+    if (!f) return f;
     if ($("camOn").checked) {
       $("camView").classList.add("hidden");
       $("camStatus").innerHTML = `Camera off. It turns on again with <i>Start brew</i>. <button id="camPreview">Preview</button>`;
@@ -611,9 +630,8 @@ async function setCamera(on, facing) {
     $("camStatus").textContent = "Camera ready. Recording starts with Start brew.";
     if (state.rec || state.armed) recordNow();
   } catch (err) {
-    $("camStatus").textContent = err?.name === "NotAllowedError"
-      ? "Camera blocked. Allow it when asked, or in iPhone Settings → Bluefy → Camera."
-      : `Camera not available: ${err?.message || err}`;
+    if (err?.name === "NotAllowedError") $("camStatus").textContent = "Camera blocked. Allow it when asked, or in iPhone Settings → Bluefy → Camera.";
+    else videoProblem("Camera not available", err);
   }
 }
 
@@ -935,7 +953,12 @@ function onDisconnected(msg) {
 }
 
 /** The plan the guide, the chart and the pace use: the plan box, with the waits the recipe's cues imply. */
-const effectivePlanText = () => withHolds($("plan").value, state.cues);
+const activeRecipe = () => (state.recipeId ? loadRecipes().find((x) => x.id === state.recipeId) : null);
+const effectivePlanText = () => {
+  const r = activeRecipe();
+  if (r?.steps?.length && r.plan === $("plan").value.trim()) return planFromSteps(r.steps); // pour windows, when the plan wasn't edited
+  return withHolds($("plan").value, state.cues);
+};
 
 function saveSettings() {
   state.plan = parsePlan(effectivePlanText());
@@ -1261,13 +1284,22 @@ function resetTaste() {
   const rec = cur?.recipeId && loadRecipes().find((r) => r.id === cur.recipeId);
   const sameRecipe = rec && loadHistory().find((b) => b.id !== state.lastId && b.recipeId === rec.id && b.taste?.grind);
   const g = rec && grinderFor(rec, bean);
-  $("tGrind").value = sameRecipe?.taste.grind || g?.setting || rec?.grind || next?.grind || prev?.taste?.grind || "";
+  $("tGrind").value = [sameRecipe?.taste.grind, g?.setting, rec?.grind, next?.grind, prev?.taste?.grind].map(grindValue).find(Boolean) || "";
   $("tTemp").value = next?.waterC || prev?.taste?.waterC || "";
   // an experiment brew: the value under test goes straight into the form
   const x = cur?.experiment;
   if (x?.variable === "grind") $("tGrind").value = x.value;
   if (x?.variable === "waterC" && Number(x.value)) $("tTemp").value = Number(x.value);
   renderChanges();
+}
+
+/** A grinder setting from whatever was stored: "7.2" stays, "K-Ultra 7.2" gives "7.2", a sentence gives "". */
+function grindValue(v) {
+  const s = String(v ?? "").trim();
+  if (!s) return "";
+  if (/^\d{1,3}([.,]\d{1,2})?$/.test(s)) return s.replace(",", ".");
+  const nums = s.match(/\d{1,3}(?:[.,]\d{1,2})?/g);
+  return s.length <= 20 && nums?.length === 1 ? nums[0].replace(",", ".") : "";
 }
 
 async function runCoach() {
@@ -1467,20 +1499,28 @@ const SOUNDS = Object.fromEntries(["tick", "go", "stop", "fast", "slow"].map((n)
 function guideStep(t) {
   if (!state.guide || state.rec?.dryAt != null) return;
   const r = state.guide.update(t, waterG());
-  state.guideNow = r;
+  state.guideNow = r; state.guideT = t;
   if (!$("tones").checked) return;
   for (const ev of r.events) SOUNDS[ev]?.();
   if (r.phase === "pour") { const p = paceTone(t, state.live.flowS, state.targetRate, state.paceMem); if (p) SOUNDS[p](); }
 }
 function guideHtml() {
-  const r = state.guideNow;
+  const r = state.guideNow, t = state.guideT ?? 0;
   if (!r || r.phase === "done") return "";
-  const s = r.step, n = state.guide.steps.length;
-  return r.phase === "pour"
-    ? `<div class="step"><span class="huge">Pour to ${Math.round(s.to)} g</span><span class="togo">${Math.ceil(r.toGo)} g to go</span>
-        <span class="note">step ${s.i + 1} of ${n}${state.rec?.baselineG ? ` · the scale will read ${Math.round(s.to + state.rec.baselineG)} g` : ""}</span></div>`
-    : `<div class="step"><span class="huge">Wait</span><span class="togo">${Math.ceil(r.nextIn)} s</span>
-        <span class="note">then pour to ${Math.round(s.to)} g (step ${s.i + 1} of ${n})</span></div>`;
+  const s = r.step, n = state.guide.steps.length, mm = (x) => fmtTime(x).slice(0, -2);
+  const win = (state.rec?.steps || []).find((w) => Math.abs(w.toG - s.to) < 0.5); // the recipe's pour window, if it has one
+  const where = win?.where ? `<span class="note" style="flex-basis:100%">${escapeHtml(win.where)}</span>` : "";
+  const base = state.rec?.baselineG ? ` · the scale reads ${Math.round(s.to + state.rec.baselineG)} g then` : "";
+  if (r.phase === "pour") {
+    const span = s.endBy - s.startAt;
+    const shouldBe = span > 0 ? s.from + (s.to - s.from) * Math.min(1, Math.max(0, (t - s.startAt) / span)) : s.to;
+    const rate = win?.rateGs || state.targetRate;
+    return `<div class="step"><span class="huge">${s.i === 0 ? "BLOOM" : "POUR"} to ${Math.round(s.to)} g</span>
+      <span class="togo">${Math.ceil(r.toGo)} g to go</span>
+      <span class="note" style="flex-basis:100%">finish by ${mm(s.endBy)} · should read ${Math.round(shouldBe)} g now${rate ? ` · ${rate} g/s` : ""} · step ${s.i + 1} of ${n}${base}</span>${where}</div>`;
+  }
+  return `<div class="step"><span class="huge">Wait</span><span class="togo">${mm(r.nextIn)}</span>
+    <span class="note" style="flex-basis:100%">pour ${s.i + 1} of ${n} at ${mm(s.startAt)}: to ${Math.round(s.to)} g, finish by ${mm(s.endBy)}${base}</span>${where}</div>`;
 }
 
 // ------------------------------------------------------------------ pour practice (water only)
@@ -1766,6 +1806,7 @@ function showImport(rs, error) {
       <div class="controls" style="margin-top:6px"><button id="riCopy">Copy link for Bluefy</button><span class="status" id="riCopied"></span></div></div>` : ""}
     ${rs.map((r) => `<div class="recipe-card"><div class="t">${e(r.name)} <span class="note">· ${e(dripperName(r.dripper))}</span></div>
       <div class="note">${e(recipeSummary(r))}</div><div class="plan-text">${e(r.plan)}</div>
+      ${r.steps?.length ? `<div class="note">Pour windows: ${r.steps.map((w) => `${e(w.start)}–${e(w.end)} → ${w.toG} g`).join(" · ")}</div>` : ""}
       ${r.notes ? `<div>${e(r.notes)}</div>` : ""}${r.source ? `<div class="note">From: ${e(r.source)}</div>` : ""}
       ${r.cues.length ? `<div class="note">Spoken during the brew: ${r.cues.map((c) => `<b>${e(c.at)}</b> “${e(c.say)}”`).join(" · ")}</div>` : ""}
       ${known.some((x) => sameRecipe(x, r)) ? `<div class="note">Already in My recipes.</div>` : ""}</div>`).join("")}

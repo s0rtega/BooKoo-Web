@@ -163,8 +163,9 @@
         <li><b>Rinse</b> the paper in the dripper and pour the rinse water away.</li>
         <li><b>Build the stack on the scale:</b> server at the bottom, dripper with the paper on top, ground coffee in it.
           Level the bed. Prop the phone up and turn the camera on if you want a video.</li>
-        <li><b>Tap Start brew.</b> The scale tares to 0 with everything on it and the status says <i>Waiting for water</i>.
-          Don't touch the scale now. The timer and the recording start the moment water hits the coffee.</li>
+        <li><b>Tap Start brew</b>, check the recipe and the list, then tap <b>Ready</b>. The scale tares to 0 with everything
+          on it and the status says <i>Waiting for water</i>. Don't touch the scale now. The clock and the recording start
+          by themselves when the water lands, never before. If you put the coffee in after Ready, the app says so: tap Tare.</li>
         <li><b>Pour</b> following the steps: "Pour to 120 g" with the grams to go, then "Wait" with a countdown.
           With <i>Tones</i> on, keep your eyes on the coffee: a double beep means a few grams left (stop soon),
           3-2-1 ticks then a long beep mean pour now, a low tone means pour faster and a high one slower. Silence is good.
@@ -343,7 +344,7 @@
     <div class="grid4 free">
       <label id="tCoffeeWrap">Coffee <input type="text" id="tCoffee" placeholder="Ethiopia Guji"></label>
       <label id="tCoffeeSelWrap" class="hidden">Coffee <select id="tCoffeeSel"></select></label>
-      <label>Grind <input type="text" id="tGrind" placeholder="7.3"></label>
+      <label>Grind setting <input type="text" id="tGrind" inputmode="decimal" maxlength="12" placeholder="K-Ultra, e.g. 7.2"></label>
       <label>Water °C <input type="number" id="tTemp" placeholder="93" step="0.5"></label>
       <label>Drink weight (g) <input type="number" id="tDrink" placeholder="auto" step="0.1"></label>
     </div>

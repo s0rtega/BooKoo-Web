@@ -201,6 +201,7 @@ export function toExportJson(session) {
     tareEvents: session.tareEvents || [],
     recipeId: session.recipeId ?? null,
     steps: session.steps ?? null,
+    ...(session.videoLog?.length ? { videoLog: session.videoLog } : {}),
     points: session.points.map((p) => ({
       time: Math.round(p.t * 100) / 100,
       weight: Math.round(p.g * 100) / 100,

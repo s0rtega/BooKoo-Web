@@ -7,6 +7,7 @@ import { coachBrew, historyEntry, readBeanLabel, DEFAULT_PLAN } from "./coach.js
 import { COFFEE_FIELDS, daysOffRoast, restNote, coffeeTitle, coffeeStats, coffeeForCoach, mergeLabel } from "./coffees.js";
 import { TASTING_STEPS, FLAVOUR_GROUPS, TRAINING } from "./tasting.js";
 import { BrewCamera, cameraSupported } from "./video.js";
+import { Beeper } from "./sounds.js";
 import { pourSteps, cuesFromPlan, scaleRecipe, steadyWeight, doseAdvice, PourGuide, paceTone } from "./guide.js";
 import { DRILLS, scoreSteady, StopDrill, scoreStops, scorePulses, practiceStats } from "./practice.js";
 import { TIERS, compactHistory, brewTotal, buildBackup, planRestore, backupDue } from "./storage.js";
@@ -33,7 +34,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-03 · pour practice";
+const APP_VERSION = "2026-12-05 · tones fix";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -1333,26 +1334,10 @@ function scaleAndUse(r, dose) {
 }
 
 // ------------------------------------------------------------------ guided pouring and tones
-let audio = null;
-/** iOS only plays sound after a tap: create and resume the audio context inside the Start tap. */
-function primeAudio() {
-  try { audio ??= new (window.AudioContext || window.webkitAudioContext)(); audio.resume?.(); } catch { audio = null; }
-}
-function tone(freq, ms, delay = 0, vol = 0.3) {
-  if (!audio) return;
-  const t0 = audio.currentTime + delay, o = audio.createOscillator(), g = audio.createGain();
-  o.type = "sine"; o.frequency.value = freq;
-  g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(vol, t0 + 0.01);
-  g.gain.exponentialRampToValueAtTime(0.0001, t0 + ms / 1000);
-  o.connect(g).connect(audio.destination); o.start(t0); o.stop(t0 + ms / 1000 + 0.02);
-}
-const SOUNDS = {
-  tick: () => tone(660, 90),                         // 3-2-1 before the next pour
-  go: () => tone(880, 260),                          // pour now
-  stop: () => { tone(990, 90); tone(990, 90, 0.14); }, // a few grams left: get ready to stop
-  fast: () => tone(1250, 120),                       // too fast: high
-  slow: () => tone(320, 200),                        // too slow: low
-};
+const beeper = new Beeper();
+/** iOS only plays sound after a tap: unlock the tones inside the Start (or Test tones) tap. */
+function primeAudio() { try { beeper.unlock(); } catch { /* no sound */ } }
+const SOUNDS = Object.fromEntries(["tick", "go", "stop", "fast", "slow"].map((n) => [n, () => beeper.play(n)]));
 function guideStep(t) {
   if (!state.guide || state.rec?.dryAt != null) return;
   const r = state.guide.update(t, state.live.grams);
@@ -1971,6 +1956,14 @@ $("stop").onclick = stopBrew;
 $("dry").onclick = markDry;
 $("tare").onclick = () => send(CMD.tare);
 $("practiceStart").onclick = startPractice;
+$("testTones").onclick = async () => {
+  primeAudio();
+  const seq = ["tick", "tick", "tick", "go", "stop", "slow", "fast"];
+  let ok = true;
+  for (const [i, n] of seq.entries()) { await new Promise((r) => setTimeout(r, i ? 700 : 300)); ok = (await beeper.play(n)) && ok; }
+  setStatus(ok ? "Tones: 3-2-1 ticks, go, the stop double beep, then the low (pour faster) and high (pour slower) tones. Heard nothing? Check the volume buttons."
+    : "The phone blocked the tones. Tap Test tones again; if it still fails, use spoken cues.");
+};
 $("practiceStop").onclick = () => finishPractice(state.practice?.drill !== "stop" || !state.practice?.sd?.stops.length);
 $("drill").onchange = renderPracticeStats;
 renderPracticeStats();

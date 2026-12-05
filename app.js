@@ -34,7 +34,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-05 · smaller video";
+const APP_VERSION = "2026-12-05 · save files";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -453,11 +453,7 @@ async function backupAll() {
     profile: store.get(PROFILE_KEY) || "", settings: loadJson(SETTINGS_KEY, null), practice: loadJson(PRACTICE_KEY, []) });
   const d = new Date(), p = (n) => String(n).padStart(2, "0");
   const name = `pourover-coach-backup-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.json`;
-  const file = new File([JSON.stringify(data)], name, { type: "application/json" });
-  try {
-    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: name });
-    else download(name, JSON.stringify(data), "application/json");
-  } catch (err) { if (err?.name === "AbortError") return; download(name, JSON.stringify(data), "application/json"); }
+  if (await saveFile(name, JSON.stringify(data)) === "cancelled") return;
   store.set(BACKUP_KEY, data.createdAt);
   renderBackup();
   $("backupStatus").textContent = `Saved ${name}: ${data.history.length} brews, ${data.coffees.length} coffees, ${data.recipes.length} recipes. Keep it in Files or iCloud. Your API key is not in it.`;
@@ -577,7 +573,7 @@ function showVideo(files, rec) {
   const mb = (f) => (f.size / 1e6).toFixed(1);
   const json = () => {
     const stored = loadHistory().find((b) => (b.id || b.date) === state.lastId);
-    return new File([JSON.stringify(stored || toExportJson(rec), null, 1)], exportFileName(rec, "json"), { type: "application/json" });
+    return JSON.stringify(stored || toExportJson(rec), null, 1);
   };
   const many = files.length > 1;
   box.innerHTML = `<div class="controls">${files.map((f, i) =>
@@ -594,18 +590,66 @@ function showVideo(files, rec) {
     list.forEach(save);
   };
   $("vDl").onclick = () => files.forEach(save);
-  $("vJson").onclick = () => share([json()]);
+  $("vJson").onclick = () => saveFile(exportFileName(rec, "json"), json());
   for (const b of box.querySelectorAll("[data-share]")) b.onclick = () => share([files[Number(b.dataset.share)]]);
 }
 
 function selectOnTap(el) { const i = el.querySelector("input"); i?.addEventListener("click", () => i.select()); }
 
-function download(name, text, type) {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([text], { type }));
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+const IS_MOBILE = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+/**
+ * Save a text file. Phone browsers like Bluefy ignore <a download>, so on a phone the share sheet comes first
+ * (Save to Files, AirDrop, or send it in a chat), retried as plain text if the type is refused; if no sheet can
+ * take a file, a panel offers to copy the data or share it as text. Resolves to "shared", "cancelled", "downloaded" or "panel".
+ */
+async function saveFile(name, text, type = "application/json") {
+  if (navigator.share && navigator.canShare) {
+    for (const t of [type, "text/plain"]) {
+      const file = new File([text], name, { type: t });
+      let ok = false;
+      try { ok = navigator.canShare({ files: [file] }); } catch { /* treat as no */ }
+      if (!ok) continue;
+      try { await navigator.share({ files: [file], title: name }); return "shared"; }
+      catch (err) { if (err?.name === "AbortError") return "cancelled"; }
+    }
+  }
+  if (!IS_MOBILE) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    return "downloaded";
+  }
+  showSavePanel(name, text);
+  return "panel";
+}
+
+/** Last resort on a phone: copy the file's text, or share it as text, from a fresh tap. */
+function showSavePanel(name, text) {
+  document.getElementById("savePanel")?.remove();
+  const box = document.createElement("div");
+  box.id = "savePanel";
+  box.style.cssText = "position:fixed;inset:auto 0 0 0;z-index:50;background:var(--panel,#fff);color:var(--ink,#000);padding:16px;border-top:2px solid #888;box-shadow:0 -4px 16px rgba(0,0,0,.3);max-height:70vh;overflow:auto";
+  box.innerHTML = `<p style="margin:0 0 8px"><b>${escapeHtml(name)}</b><br>This browser can't save files directly. Copy the data and paste it into a note or a chat, or share it as text.</p>
+    <div class="controls"><button class="primary" data-act="copy">Copy the data</button><button data-act="text">Share as text</button><button data-act="close">Close</button></div>
+    <p class="note" data-act="status" style="margin:6px 0"></p>
+    <textarea readonly rows="6" style="width:100%;font-size:11px"></textarea>`;
+  const ta = box.querySelector("textarea"); ta.value = text;
+  const status = box.querySelector('[data-act="status"]');
+  box.addEventListener("click", async (e) => {
+    const act = e.target.dataset?.act;
+    if (act === "close") box.remove();
+    if (act === "copy") {
+      try { await navigator.clipboard.writeText(text); status.textContent = `Copied (${Math.round(text.length / 1000)} kB). Paste it where you need it.`; }
+      catch { ta.focus(); ta.select(); ta.setSelectionRange(0, text.length); status.textContent = "Selected: tap Copy in the menu."; }
+    }
+    if (act === "text") {
+      try { await navigator.share({ title: name, text }); } catch (err) { if (err?.name !== "AbortError") status.textContent = "Sharing as text isn't available here: use Copy."; }
+    }
+  });
+  document.body.appendChild(box);
 }
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1780,7 +1824,7 @@ function initBeans() {
   $("dlBeans").onclick = () => {
     const h = loadHistory();
     const coffees = loadCoffees().map((c) => ({ ...c, daysOffRoast: daysOffRoast(c.roastDate), stats: coffeeStats(c, h) }));
-    download(`my-coffees-${new Date().toISOString().slice(0, 10)}.json`,
+    saveFile(`my-coffees-${new Date().toISOString().slice(0, 10)}.json`,
       JSON.stringify({ app: "pourover-coach-webapp", kind: "coffees", format: 1, coffees }, null, 1), "application/json");
   };
   $("beanList").onclick = (e) => {
@@ -1980,14 +2024,14 @@ for (const id of ["plan", "dose", "name", "autostart", "targetRate", "dripperG",
 $("dlJson").onclick = () => {
   if (!state.last) return;
   const stored = loadHistory().find((b) => (b.id || b.date) === state.lastId);
-  download(exportFileName(state.last, "json"), JSON.stringify(stored || toExportJson(state.last), null, 1), "application/json");
+  saveFile(exportFileName(state.last, "json"), JSON.stringify(stored || toExportJson(state.last), null, 1), "application/json");
 };
-$("dlCsv").onclick = () => state.last && download(exportFileName(state.last, "csv"), toCsv(state.last), "text/csv");
+$("dlCsv").onclick = () => state.last && saveFile(exportFileName(state.last, "csv"), toCsv(state.last), "text/csv");
 $("history").onclick = (e) => {
   const h = loadHistory();
   const dl = e.target.dataset.dl, del = e.target.dataset.del, view = e.target.dataset.view;
   if (view !== undefined) openBrew(h[view]);
-  if (dl !== undefined) { const b = h[dl]; download(exportFileName({ startedAt: b.date }, "json"), JSON.stringify(b, null, 1), "application/json"); }
+  if (dl !== undefined) { const b = h[dl]; saveFile(exportFileName({ startedAt: b.date }, "json"), JSON.stringify(b, null, 1), "application/json"); }
   if (del !== undefined && confirm("Delete this brew from the history?")) { h.splice(del, 1); saveHistory(h); renderHistory(); }
 };
 

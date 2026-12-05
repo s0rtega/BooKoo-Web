@@ -191,12 +191,13 @@
     <p id="wakeNote" class="note err hidden" style="flex-basis:100%;margin:0">This browser can't keep the screen on: if the phone
       locks, the video freezes and the guide stops. Before brewing, set iPhone Settings → Display &amp; Brightness → Auto-Lock to 5 minutes or Never.</p>
     <button id="start" class="primary" disabled>Start brew</button>
+    <div id="preBrew" class="warnbox hidden" style="flex-basis:100%"></div>
     <button id="dry" class="dry hidden" title="Tap when the water has drained and the bed looks dry">Bed dry</button>
     <button id="stop" class="stop hidden">Stop brew</button>
     <button id="tare" disabled>Tare</button>
     <button id="reset" disabled>Reset timer</button>
     <label class="check"><input type="checkbox" id="smoothing" disabled> Flow smoothing</label>
-    <label class="check"><input type="checkbox" id="autostart" checked> Start when water hits the scale</label>
+    <label class="check hidden"><input type="checkbox" id="autostart" checked> Start when water hits the scale</label>
     <label class="check"><input type="checkbox" id="tones" checked> Tones</label> <button id="testTones" title="Play the guide's tones">Test tones</button>
     <label class="check"><input type="checkbox" id="camOn"> Record video</label>
   </section>

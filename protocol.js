@@ -193,6 +193,14 @@ export function toExportJson(session) {
     plan: session.planText || "",
     scale: session.scale || "",
     autoEvents: session.events || [],
+    // added in format 1 without breaking older readers: all optional
+    appVersion: session.appVersion ?? null,
+    // wall-clock time of the first water (= 0:00 of the points), to line an external phone video up with the curve
+    firstWaterAt: session.firstWaterAt ? { iso: session.firstWaterAt, recordingS: 0 } : null,
+    baselineG: session.baselineG ?? 0, // grams on the scale at the first water, already subtracted from the weights
+    tareEvents: session.tareEvents || [],
+    recipeId: session.recipeId ?? null,
+    steps: session.steps ?? null,
     points: session.points.map((p) => ({
       time: Math.round(p.t * 100) / 100,
       weight: Math.round(p.g * 100) / 100,

@@ -2,7 +2,7 @@ import {
   SERVICE, CHAR_COMMAND, CHAR_DATA, CMD, command, parseNotification, weightPacket,
   parsePlan, parseTime, pacing, fmtTime, toExportJson, toCsv, exportFileName, powderWeightCommand,
 } from "./protocol.js";
-import { analyseBrew, brewSummary, BAND, LIFT_DROP } from "./analysis.js";
+import { analyseBrew, brewSummary, BAND, LIFT_DROP, ANALYSIS_VERSION } from "./analysis.js";
 import { coachBrew, historyEntry, readBeanLabel, DEFAULT_PLAN } from "./coach.js";
 import { COFFEE_FIELDS, daysOffRoast, restNote, coffeeTitle, coffeeStats, coffeeForCoach, mergeLabel } from "./coffees.js";
 import { TASTING_STEPS, FLAVOUR_GROUPS, TRAINING } from "./tasting.js";
@@ -32,9 +32,8 @@ const store = {
   del: (k) => { try { localStorage.removeItem(k); } catch { /* ignore */ } },
 };
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
-const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-05 · guide waits";
+const APP_VERSION = "2026-12-05 · clean curve";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -127,6 +126,7 @@ class SimScale {
       const t = ((now - this.pourStart) / 1000) * this.speed;
       // a human hand isn't a pump: wobble the pour rate a little (still never pours backwards)
       this.raw = this.base + this.rawAt(t + 0.35 * Math.sin(t * 2.1)) + (Math.random() - 0.5) * 0.05;
+      if (this.setup) this.raw += 20; // ?setup=1: the coffee went in after the tare (see below)
       // 30 s after the last pour the barista lifts off a 110 g dripper with 20 g of coffee holding 42 g of water
       if (t > SimScale.POURS.at(-1)[1] + 30) this.raw -= 172;
     }
@@ -147,6 +147,17 @@ class SimScale {
     if (cmd === CMD.tare || cmd === CMD.tareAndStart) {
       this.base = this.raw; this.pourStart = null;
       clearTimeout(this.startTimer);
+      // ?setup=1 replays a real mistake: coffee tipped in 1 s after the tare, the dripper lifted off at 5 s
+      // for 3 s, the first water at 12 s
+      if (new URLSearchParams(location.search).has("setup") && !this.setupDone) {
+        this.setupDone = true;
+        const at = (s, f) => setTimeout(f, s * 1000 / this.speed);
+        at(1, () => { this.raw = this.base + 20; });
+        at(5, () => { this.raw = this.base - 405; });
+        at(8, () => { this.raw = this.base + 20; });
+        this.startTimer = setTimeout(() => { this.setup = true; this.pourStart = performance.now(); }, 12000 / this.speed);
+        return Promise.resolve();
+      }
       this.startTimer = setTimeout(() => { this.pourStart = performance.now(); }, 2000 / this.speed);
     }
     return Promise.resolve();
@@ -176,11 +187,7 @@ function onWeight(p) {
     if (!state.rec) setStatus(`Scale battery at ${p.battery}%: charge it soon, or it may switch off mid-brew.`);
   }
   if (L.smoothing !== p.smoothing) { L.smoothing = p.smoothing; $("smoothing").checked = p.smoothing; }
-  if (state.armed) {
-    // the tare takes a moment: only arm once the scale has read ~0
-    if (Math.abs(L.grams) < 0.5) state.zeroSeen = true;
-    else if (state.zeroSeen && L.grams >= AUTOSTART_GRAMS) beginRecording(true);
-  }
+  if (state.armed) armedTick(L.grams);
   if (state.practice) practiceTick(L.grams);
   if (state.weigh) {
     state.weigh.samples.push({ at: performance.now(), g: L.grams });
@@ -188,7 +195,7 @@ function onWeight(p) {
   }
   if (state.rec) {
     const t = (performance.now() - state.rec.t0) / 1000 * state.rec.speed;
-    state.rec.points.push({ t, g: L.grams, flow: L.flow, ms: p.ms });
+    state.rec.points.push({ t, g: L.grams - state.rec.baselineG, flow: L.flow, ms: p.ms });
     if (t > MAX_BREW_S) stopBrew();
     speakDueCues(t);
     guideStep(t);
@@ -200,7 +207,7 @@ function onWeight(p) {
 // Lifting the dripper off at the end makes the weight fall a lot and stay down: stop the brew by itself.
 // Only near the end (plan done, or Bed dry tapped), so lifting the dripper to swirl mid-brew doesn't stop it.
 function checkLift(t) {
-  const rec = state.rec, g = state.live.grams;
+  const rec = state.rec, g = waterG();
   rec.maxG = Math.max(rec.maxG || 0, g);
   const nearEnd = rec.dryAt != null || !state.plan.length || t >= state.plan.at(-1).t - 5;
   if (rec.maxG < LIFT_DROP + 5 || !nearEnd || g >= rec.maxG - LIFT_DROP) { rec.liftSeen = null; return; }
@@ -212,12 +219,37 @@ function onAutoEvent(p) {
   const rec = state.rec;
   if (rec) rec.events.push({ event: p.event, t: (performance.now() - rec.t0) / 1000 * rec.speed, grams: p.grams, result: p.result });
   state.autoEvents = (state.autoEvents || 0) + 1;
-  if (p.event === "started" && state.armed) beginRecording(false);
+  // the scale's own auto-start can fire on a bump: the app starts only on water it has seen (armedTick)
   // a "stopped" from the scale's own auto mode is only logged: with "flow stops" it would end the brew at the bloom pause
 }
 
 // ------------------------------------------------------------------ brew flow
 function send(cmd, d1, d2) { state.link?.write(command(cmd, d1, d2)); }
+
+/** Before recording: what's loaded, and the set-up in the right order. The clock then starts on the first water. */
+function showPreBrew() {
+  if (!state.link || state.rec || state.armed) return;
+  saveSettings();
+  const e = escapeHtml, r = loadRecipes().find((x) => x.id === state.recipeId);
+  const edited = r && (r.plan !== $("plan").value.trim() || (r.doseG && r.doseG !== Number($("dose").value)));
+  const dose = Number($("dose").value) || null, water = state.plan.at(-1)?.g;
+  const box = $("preBrew");
+  box.innerHTML = `<b>Before you start</b>
+    <div class="note" style="margin:4px 0">Recipe: <b>${r ? e(r.name) + (edited ? " (edited)" : "") : "your own plan"}</b>
+      · ${dose ? `${dose} g coffee` : "no dose set"}${water ? ` · ${water} g water` : ""}<br><span class="plan-text">${e(effectivePlanText())}</span></div>
+    <ol class="steps" style="margin:6px 0">
+      <li>Rinse the paper in the dripper and pour the rinse water away.</li>
+      <li>Server on the scale, dripper on top, <b>coffee in</b>, bed levelled.</li>
+      <li>Hands off the scale. <b>Ready</b> tares it to 0 with everything on it.</li>
+      <li>Then pour: the clock starts by itself when the water lands, not before.</li>
+    </ol>
+    <div class="controls"><button id="preReady" class="primary">Ready: tare and wait for water</button><button id="preCancel">Cancel</button></div>`;
+  box.classList.remove("hidden");
+  primeAudio(); // inside the tap, so the tones can play later
+  $("preReady").onclick = () => { box.classList.add("hidden"); startBrew(); };
+  $("preCancel").onclick = () => box.classList.add("hidden");
+  box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
 
 function startBrew() {
   endWeigh();
@@ -231,26 +263,69 @@ function startBrew() {
   state.last = null;
   $("result").classList.add("hidden");
   $("videoOut").classList.add("hidden");
-  if ($("autostart").checked) {
-    send(CMD.tare);
-    send(CMD.timerReset);
-    state.armed = true;
-    state.zeroSeen = false;
-    setStatus("Tared. Waiting for water…");
-  } else {
-    send(CMD.tareAndStart);
-    beginRecording(false);
-  }
+  // the clock never starts on the button: it starts on the first water
+  send(CMD.tare);
+  send(CMD.timerReset);
+  state.armed = true;
+  state.arm = { zeroSeen: false, buf: [], warned: false, tares: [new Date().toISOString()] };
+  setStatus("Tared. Waiting for water…");
   toggleBrewButtons(true);
   keepScreenOn(true);
   if ($("camOn").checked) startVideo();
 }
 
-function beginRecording(fromWater) {
+/**
+ * Armed: wait for the first water. Water is a sustained rise: up at least 0.4 g in each of the last two half
+ * seconds, and not more than 8 g in either (tipping the coffee in is a 20 g jump that stops; a bump comes back
+ * down; a lift goes negative). The clock starts where that rise began, so 0:00 is the first water.
+ */
+function armedTick(g) {
+  const A = state.arm, speed = state.link?.speed || 1;
+  const now = performance.now(), at = now / 1000 * speed;
+  // the tare takes a moment: only watch once the scale has read ~0
+  if (!A.zeroSeen) { if (Math.abs(g) < 0.5) { A.zeroSeen = true; A.buf = []; } else return; }
+  A.buf.push({ at, now, g });
+  while (A.buf.length && A.buf[0].at < at - 4) A.buf.shift();
+  const near = (dt) => A.buf.reduce((b, p) => (Math.abs(p.at - (at - dt)) < Math.abs(b.at - (at - dt)) ? p : b), A.buf[0]);
+  const p1 = near(1), p05 = near(0.5);
+  if (at - A.buf[0].at >= 0.9) {
+    const r1 = p05.g - p1.g, r2 = g - p05.g;
+    if (r1 >= 0.4 && r2 >= 0.4 && r1 <= 8 && r2 <= 8) {
+      // back up to where the weight left its resting level
+      const i = A.buf.indexOf(p1);
+      let k = i;
+      while (k > 0 && A.buf[k - 1].g < A.buf[k].g - 0.1) k--;
+      const rest = A.buf.filter((p) => p.at >= A.buf[k].at - 1.5 && p.at <= A.buf[k].at).map((p) => p.g).sort((a, b) => a - b);
+      const base = rest[Math.floor(rest.length / 2)] ?? 0;
+      return beginRecording(true, A.buf.slice(k), Math.abs(base) > 1 ? Math.round(base * 10) / 10 : 0);
+    }
+  }
+  // something heavy and steady on the scale, but no water: probably the coffee went in after the tare
+  const win = A.buf.filter((p) => p.at >= at - 2);
+  const steady = win.length > 5 && Math.max(...win.map((p) => p.g)) - Math.min(...win.map((p) => p.g)) < 0.5;
+  const warn = steady && g >= 3;
+  if (warn !== !!A.warned) {
+    A.warned = warn;
+    const dose = Number($("dose").value) || 0;
+    setStatus(!warn ? "Tared. Waiting for water…" : dose && Math.abs(g - dose) <= 3
+      ? `Looks like your coffee is on the scale (${g.toFixed(1)} g): tap Tare now, then pour.`
+      : `The scale reads ${g.toFixed(1)} g, not 0: tap Tare before you pour.`);
+  }
+}
+
+function beginRecording(fromWater, lead = [], baselineG = 0) {
   state.armed = false;
-  if (fromWater) send(CMD.timerStart);
+  // one clock: the scale's timer restarts at the first water too
+  if (fromWater) { send(CMD.timerReset); send(CMD.timerStart); }
+  const speed = state.link?.speed || 1;
+  const t0 = lead.length ? lead[0].now : performance.now();
   state.rec = {
-    startedAt: new Date().toISOString(), t0: performance.now(), speed: state.link?.speed || 1,
+    startedAt: new Date(Date.now() - (performance.now() - t0)).toISOString(), t0, speed,
+    firstWaterAt: fromWater ? new Date(Date.now() - (performance.now() - t0)).toISOString() : null,
+    baselineG, // grams on the scale when the water started (coffee added after the tare): not water
+    appVersion: APP_VERSION,
+    steps: loadRecipes().find((x) => x.id === state.recipeId)?.steps ?? null,
+    tareEvents: state.arm?.tares || [],
     points: [], events: [], name: $("name").value.trim(), dose: Number($("dose").value) || null,
     planText: effectivePlanText(), scale: state.link?.name || "", targetRate: state.targetRate,
     coffeeId: $("coffeeSel").value || null,
@@ -260,8 +335,10 @@ function beginRecording(fromWater) {
     experiment: state.exp && !state.exp.done && state.expValue != null
       ? { id: state.exp.id, variable: state.exp.variable, value: state.expValue } : null,
   };
+  for (const p of lead) state.rec.points.push({ t: (p.now - t0) / 1000 * speed, g: p.g - baselineG, flow: 0, ms: null });
   $("dry").textContent = "Bed dry";
-  setStatus(`Recording on ${state.link?.name || "scale"}`);
+  setStatus(baselineG ? `Recording. ${baselineG} g was on the scale before the water (probably the coffee): it isn't counted as water.`
+    : `Recording on ${state.link?.name || "scale"}`);
 }
 
 function stopBrew() {
@@ -297,42 +374,10 @@ function toggleBrewButtons(brewing) {
 }
 
 // ------------------------------------------------------------------ summary
-export function summarise(rec, plan = parsePlan(rec.planText)) {
-  const pts = rec.points;
-  const total = Math.max(...pts.map((p) => p.g));
-  const end = pts[pts.length - 1].t;
-  const pours = [];
-  let cur = null;
-  for (const p of pts) {
-    if (p.flow > POUR_FLOW) {
-      if (cur && p.t - cur.end <= 1.5) cur.end = p.t;
-      else { cur = { start: p.t, end: p.t, g0: p.g }; pours.push(cur); }
-      cur.g1 = p.g;
-    }
-  }
-  const real = pours.filter((q) => q.end - q.start >= 1.5);
-  const bloom = real[0];
-  const pourSecs = real.reduce((s, q) => s + (q.end - q.start), 0);
-  const at = (t) => {
-    const i = pts.findIndex((p) => p.t >= t);
-    return i < 0 ? null : pts[i].g;
-  };
-  return {
-    total, end, pours: real.length,
-    pouringEnds: real.length ? real[real.length - 1].end : null,
-    bloomG: bloom ? bloom.g1 : null,
-    bloomRatio: bloom && rec.dose ? bloom.g1 / rec.dose : null,
-    avgFlow: pourSecs ? real.reduce((s, q) => s + (q.g1 - q.g0), 0) / pourSecs : null,
-    ratio: rec.dose ? total / rec.dose : null,
-    plan: plan.map((cp) => ({ ...cp, actual: at(cp.t) })),
-  };
-}
-
 const analyseOpts = (rec) => ({ dose: rec.dose, planText: rec.planText, targetRate: rec.targetRate,
   dryAt: rec.dryAt, dripperG: rec.dripperG });
 
 function showResult(rec) {
-  const s = summarise(rec);
   const a = analyseBrew(rec.points, analyseOpts(rec));
   const row = (k, v) => `<tr><th>${k}</th><td>${v}</td></tr>`;
   let html = "<table>";
@@ -340,18 +385,25 @@ function showResult(rec) {
   if (a?.drawdown != null) html += row("Drawdown after last pour", `${Math.round(a.drawdown)} s`);
   if (a?.drink != null) html += row("Drink", `${a.drink.toFixed(0)} g${a.retained != null ? ` · grounds kept ${a.retained.toFixed(0)} g${rec.dose ? ` (${(a.retained / rec.dose).toFixed(1)}× dose)` : ""}` : ""}`);
   else if (a?.lift && !rec.dripperG) html += row("Drink", `<span class="note">Set “Dripper + wet paper” to get this from the lift.</span>`);
-  const water = a?.final ?? s.total;
-  html += row("Water", `${water.toFixed(1)} g${rec.dose ? ` (1:${(water / rec.dose).toFixed(1)})` : ""}`);
-  html += row("Recorded", fmtTime(s.end));
-  if (s.pouringEnds !== null) html += row("Last pour ended", fmtTime(s.pouringEnds));
-  html += row("Pours found", s.pours);
-  if (s.bloomG !== null) html += row("Bloom", `${s.bloomG.toFixed(0)} g${s.bloomRatio ? ` (${s.bloomRatio.toFixed(1)}× dose)` : ""}`);
-  if (s.avgFlow) html += row("Average pour rate", `${s.avgFlow.toFixed(1)} g/s`);
-  for (const cp of s.plan) {
-    if (cp.actual === null) continue;
+  if (!a) { $("summary").innerHTML = `<p class="note">Too short to measure.</p>`; $("result").classList.remove("hidden"); return; }
+  const q = a.quality;
+  html += row("Water", `${a.final.toFixed(1)} g${rec.dose ? ` (1:${(a.final / rec.dose).toFixed(1)})` : ""}`);
+  html += row("Recorded", fmtTime(a.recorded));
+  if (a.lastPourEnd !== null) html += row("Last pour ended", fmtTime(a.lastPourEnd));
+  html += row("Pours found", a.pours.length);
+  if (a.bloom) html += row("Bloom", `${a.bloom.grams.toFixed(0)} g${a.bloom.ratio ? ` (${a.bloom.ratio.toFixed(1)}× dose)` : ""}`);
+  const pourS = a.pours.reduce((x, p) => x + (p.end - p.start), 0);
+  if (pourS) html += row("Average pour rate", `${(a.pours.reduce((x, p) => x + p.added, 0) / pourS).toFixed(1)} g/s`);
+  for (const cp of a.checkpoints) {
     const d = cp.actual - cp.g;
     html += row(`At ${fmtTime(cp.t).slice(0, -2)}`, `${cp.actual.toFixed(0)} g of ${cp.g} <span class="${cls(d)}">(${d >= 0 ? "+" : ""}${d.toFixed(0)})</span>`);
   }
+  const notes = [
+    q.baselineSubtracted ? `The recording started ${q.setupS} s before the first water with ${q.baselineG} g already on the scale (probably the coffee, added after the tare). Times are from the first water and the ${q.baselineG} g isn't counted as water.` : "",
+    q.spikesRemoved ? `${q.spikesRemoved} short bump${q.spikesRemoved > 1 ? "s" : ""} (kettle or hand touching the dripper) removed.` : "",
+    q.notWater ? "A sudden jump too fast to be water was ignored." : "",
+  ].filter(Boolean);
+  if (notes.length) html += row("Data check", `<span class="note">${notes.join(" ")}</span>`);
   html += "</table>";
   if (a?.pours.length) {
     const tgt = rec.targetRate;
@@ -692,6 +744,9 @@ function render() {
   requestAnimationFrame(render);
 }
 
+/** Water poured: the reading minus what was on the scale when the water started (normally 0 after the tare). */
+const waterG = () => (state.live.grams ?? 0) - (state.rec?.baselineG || 0);
+
 function renderPace(t) {
   const el = $("pace");
   if (!state.rec || !state.plan.length || state.live.grams === null) {
@@ -702,10 +757,10 @@ function renderPace(t) {
   }
   const cue = state.cueShown && performance.now() - state.cueShown.at < 8000
     ? `<div class="cue-now" style="flex-basis:100%">${escapeHtml(state.cueShown.say)}</div>` : "";
-  const p = pacing(state.plan, t, state.live.grams);
+  const p = pacing(state.plan, t, waterG());
   if (!p.next || state.rec.dryAt != null) {
     const r = state.rec;
-    el.innerHTML = `<span class="big">${r.dryAt == null ? "Plan done" : "Bed dry"}</span><span>${state.live.grams.toFixed(0)} g of ${Math.round(p.target)} g · ${
+    el.innerHTML = `<span class="big">${r.dryAt == null ? "Plan done" : "Bed dry"}</span><span>${waterG().toFixed(0)} g of ${Math.round(p.target)} g · ${
       r.dryAt == null ? "tap <b>Bed dry</b> when the water has drained, then lift the dripper off."
         : `dry at ${fmtTime(r.dryAt).slice(0, -2)} · lift the dripper off to finish.`}</span>${cue}`;
     return;
@@ -1411,7 +1466,7 @@ function primeAudio() { try { beeper.unlock(); } catch { /* no sound */ } }
 const SOUNDS = Object.fromEntries(["tick", "go", "stop", "fast", "slow"].map((n) => [n, () => beeper.play(n)]));
 function guideStep(t) {
   if (!state.guide || state.rec?.dryAt != null) return;
-  const r = state.guide.update(t, state.live.grams);
+  const r = state.guide.update(t, waterG());
   state.guideNow = r;
   if (!$("tones").checked) return;
   for (const ev of r.events) SOUNDS[ev]?.();
@@ -1423,7 +1478,7 @@ function guideHtml() {
   const s = r.step, n = state.guide.steps.length;
   return r.phase === "pour"
     ? `<div class="step"><span class="huge">Pour to ${Math.round(s.to)} g</span><span class="togo">${Math.ceil(r.toGo)} g to go</span>
-        <span class="note">step ${s.i + 1} of ${n}</span></div>`
+        <span class="note">step ${s.i + 1} of ${n}${state.rec?.baselineG ? ` · the scale will read ${Math.round(s.to + state.rec.baselineG)} g` : ""}</span></div>`
     : `<div class="step"><span class="huge">Wait</span><span class="togo">${Math.ceil(r.nextIn)} s</span>
         <span class="note">then pour to ${Math.round(s.to)} g (step ${s.i + 1} of ${n})</span></div>`;
 }
@@ -2022,10 +2077,14 @@ $("demo").onclick = () => {
   onConnected(sim);
 };
 $("disconnect").onclick = () => state.link?.disconnect();
-$("start").onclick = startBrew;
+$("start").onclick = showPreBrew;
 $("stop").onclick = stopBrew;
 $("dry").onclick = markDry;
-$("tare").onclick = () => send(CMD.tare);
+$("tare").onclick = () => {
+  send(CMD.tare);
+  if (state.armed) { state.arm = { zeroSeen: false, buf: [], warned: false, tares: [...(state.arm?.tares || []), new Date().toISOString()] }; setStatus("Tared. Waiting for water…"); }
+  else if (state.rec) state.rec.tareEvents.push(new Date().toISOString());
+};
 $("practiceStart").onclick = startPractice;
 $("testTones").onclick = async () => {
   primeAudio();
@@ -2064,6 +2123,13 @@ $("history").onclick = (e) => {
 
 if (!("bluetooth" in navigator)) { $("unsupported").classList.remove("hidden"); $("connect").disabled = true; }
 loadSettings();
+// brews measured before the curve was cleaned (spikes, set-up before the water): measure them again, once
+try {
+  const h = loadHistory();
+  let n = 0;
+  for (const b of h) if (b.points?.length && b.summary && b.summary.analysisVersion !== ANALYSIS_VERSION) { b.summary = resummarise(b) || b.summary; n++; }
+  if (n) saveHistory(h);
+} catch { /* keep the old summaries */ }
 loadExperiment();
 initCoach();
 renderExperiment();

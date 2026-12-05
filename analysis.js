@@ -6,7 +6,10 @@ const POUR_FLOW = 0.8;   // g/s that counts as pouring
 const MERGE_GAP = 3;     // pauses shorter than this stay inside one pour
 const MIN_POUR = 3;      // ignore blips smaller than this (grams)
 export const BAND = 0.2; // a pour rate within ±20 % of the target counts as on target
-export const LIFT_DROP = 25; // a fall of this many grams after the pours = the dripper was lifted off
+export const LIFT_DROP = 30; // a fall of this many grams below the peak, held 2 s = the dripper was lifted off
+export const SPIKE_G = 6;    // a reading this far from the median of its ±0.6 s neighbours is a bump, not water
+export const MAX_WATER_RATE = 25; // g/s: no kettle pours this fast; a rise like that is a hand, a lift or the coffee
+export const ANALYSIS_VERSION = 2;
 
 const median = (xs) => { const v = [...xs].sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : null; };
 
@@ -37,28 +40,104 @@ export function findLift(pts) {
   return null;
 }
 
-const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
-const mmss = (s) => (s == null ? null : fmtTime(s).slice(0, -2));
+/**
+ * Replace short spikes in place: a kettle or hand pressing on the dripper makes the reading jump for a few
+ * tenths of a second (one brew read 23 → 39 → 67 → 58 → 28 → 25 g). Left in, it counts as water. A reading
+ * more than SPIKE_G from the median of the readings within ±0.6 s is replaced by the line between its good
+ * neighbours. Real pours change smoothly and a lift stays down, so both are left alone. Returns how many.
+ */
+export function despike(pts, halfWindow = 0.6, limit = SPIKE_G) {
+  const n = pts.length;
+  if (n < 5) return 0;
+  const gs = pts.map((p) => p.g), bad = new Set();
+  let lo = 0, hi = 0;
+  for (let i = 0; i < n; i++) {
+    while (pts[lo].t < pts[i].t - halfWindow) lo++;
+    while (hi + 1 < n && pts[hi + 1].t <= pts[i].t + halfWindow) hi++;
+    if (Math.abs(gs[i] - median(gs.slice(lo, hi + 1))) > limit) bad.add(i);
+  }
+  for (const i of bad) {
+    let a = i - 1, b = i + 1;
+    while (a >= 0 && bad.has(a)) a--;
+    while (b < n && bad.has(b)) b++;
+    pts[i].g = a < 0 ? gs[b] : b >= n ? gs[a] : gs[a] + (pts[i].t - pts[a].t) / (pts[b].t - pts[a].t) * (gs[b] - gs[a]);
+    pts[i].spike = true;
+  }
+  return bad.size;
+}
 
 /**
- * points: [{t, g}] in seconds and grams (any extra fields are ignored).
- * Returns pours, bloom, final weight and, if a plan is given, each checkpoint
- * ("be at g grams by t") against what happened.
+ * Where the water really starts when the recording began during set-up (coffee tipped in after taring, the
+ * dripper lifted): the first sustained rise (still climbing 1–3 s later, never below the plateau − 2 g) from a
+ * steady plateau. A coffee drop is a short jump that stops; a lift goes far negative. Returns
+ * {index, baseline, lowest, highest} only when it matters: the plateau isn't ~0 g, or the weight moved before.
  */
-export function analyseBrew(points, { dose = null, planText = "", targetRate = null, dryAt = null, dripperG = null, drinkG = null } = {}) {
+export function findWaterStart(pts) {
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    let base = pts[i].g;
+    const later = [];
+    for (let k = i; k < n && pts[k].t <= pts[i].t + 3; k++) later.push(pts[k]);
+    if (!later.length || later.at(-1).t < pts[i].t + 2.5 || Math.min(...later.map((p) => p.g)) < base - 2) continue;
+    const g1 = Math.max(base, ...later.filter((p) => p.t <= pts[i].t + 1).map((p) => p.g));
+    const g3 = later.at(-1).g;
+    if (g3 - base < 6 || g3 - base > 60 || g3 - g1 < 4) continue;
+    const before = pts.slice(0, i + 1).filter((p) => p.t >= pts[i].t - 1.5).map((p) => p.g);
+    if (pts[i].t - pts[0].t < 1 || Math.max(...before) - Math.min(...before) > 1) return null; // water from the start
+    base = median(before);
+    let k = i;
+    while (k + 1 < n && pts[k + 1].g - base < 0.3) k++;
+    const pre = pts.slice(0, i + 1).map((p) => p.g);
+    const lo = Math.min(...pre), hi = Math.max(...pre);
+    if (Math.abs(base) <= 1 && lo > -2 && hi - lo < 5) return null; // an ordinary start from ~0 g
+    return { index: k, baseline: Math.round(base * 10) / 10, lowest: Math.round(lo * 10) / 10, highest: Math.round(hi * 10) / 10 };
+  }
+  return null;
+}
+
+/**
+ * Clean a recording before measuring anything: sort, drop repeated times, remove spikes, put 0:00 at the
+ * first water and subtract what was on the scale then (usually the dose). Returns {pts, t0, quality}.
+ */
+export function cleanCurve(points) {
   let pts = points.filter((p) => Number.isFinite(p.t) && Number.isFinite(p.g)).map((p) => ({ t: p.t, g: p.g }))
     .sort((a, b) => a.t - b.t);
   pts = pts.filter((p, i) => i === 0 || p.t > pts[i - 1].t);
   if (pts.length < 5) return null;
-  // 0:00 is when water first lands
-  let s = pts.findIndex((p) => p.g >= 1);
-  if (s < 0) s = 0;
-  while (s > 0 && pts[s - 1].g > 0.2) s--;
-  const t0 = s > 0 ? pts[s - 1].t : pts[0].t;
-  pts = pts.slice(Math.max(0, s - 1)).map((p) => ({ t: p.t - t0, g: p.g }));
+  const spikes = despike(pts);
+  const pre = findWaterStart(pts);
+  let t0, setup = null;
+  if (pre) {
+    t0 = pts[pre.index].t;
+    setup = { baselineG: pre.baseline, setupS: Math.round((t0 - pts[0].t) * 10) / 10, lowestG: pre.lowest, highestG: pre.highest };
+    pts = pts.slice(pre.index).map((p) => ({ t: p.t - t0, g: p.g - pre.baseline }));
+  } else {
+    let s = pts.findIndex((p) => p.g >= 1);
+    if (s < 0) s = 0;
+    while (s > 0 && pts[s - 1].g > 0.2) s--;
+    t0 = s > 0 ? pts[s - 1].t : pts[0].t;
+    pts = pts.slice(Math.max(0, s - 1)).map((p) => ({ t: p.t - t0, g: p.g }));
+  }
+  return { pts, t0, quality: { spikesRemoved: spikes, setupS: setup?.setupS ?? 0, baselineG: setup?.baselineG ?? 0,
+    baselineSubtracted: !!setup, preBrew: setup, liftAt: null } };
+}
+
+const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
+const mmss = (s) => (s == null ? null : fmtTime(s).slice(0, -2));
+
+/**
+ * points: [{t, g}] in seconds and grams (any extra fields are ignored). The curve is cleaned first (cleanCurve).
+ * Returns pours, bloom, final weight, data-quality flags and, if a plan is given, each checkpoint
+ * ("be at g grams by t") against what happened.
+ */
+export function analyseBrew(points, { dose = null, planText = "", targetRate = null, dryAt = null, dripperG = null, drinkG = null } = {}) {
+  const c = cleanCurve(points);
+  if (!c) return null;
+  let { pts } = c;
+  const { t0, quality } = c;
   // lifting the dripper off ends the brew: analyse only what came before it
   const lift = findLift(pts);
-  if (lift) pts = pts.filter((p) => p.t <= lift.t);
+  if (lift) { pts = pts.filter((p) => p.t <= lift.t); quality.liftAt = Math.round(lift.t * 10) / 10; }
   if (pts.length < 5) return null;
   // pour rate from the weight itself (slope over ±1 s)
   let j0 = 0, j1 = 0;
@@ -78,7 +157,7 @@ export function analyseBrew(points, { dose = null, planText = "", targetRate = n
   }
   const segs = [];
   pts.forEach((p, i) => {
-    if (p.f < POUR_FLOW) return;
+    if (p.ff < POUR_FLOW) return; // the finer rate: the ±1 s one bridges a short pause between two pours
     if (segs.length && p.t - pts[segs.at(-1)[1]].t <= MERGE_GAP) segs.at(-1)[1] = i;
     else segs.push([i, i]);
   });
@@ -93,6 +172,7 @@ export function analyseBrew(points, { dose = null, planText = "", targetRate = n
     const start = (seg.find((p) => p.g > startG + 0.5) || pts[a]).t;
     const end = (seg.find((p) => p.g >= endG - 0.5) || pts[b]).t;
     const dur = Math.max(end - start, 0.1);
+    if ((endG - startG) / dur > MAX_WATER_RATE) { quality.notWater = (quality.notWater || 0) + 1; continue; } // a hand, a lift, the coffee
     // steadiness: how much the rate wobbled while pouring (standard deviation, g/s)
     const inPour = pts.filter((p) => p.t >= start + 0.5 && p.t <= end - 0.5).map((p) => p.ff);
     const mean = inPour.reduce((x, y) => x + y, 0) / (inPour.length || 1);
@@ -125,7 +205,7 @@ export function analyseBrew(points, { dose = null, planText = "", targetRate = n
     lift, drink, totalTime: endAt, endSource: dry != null ? "tapped" : lift ? "lift" : null,
     drawdown: endAt != null && lastPourEnd != null ? endAt - lastPourEnd : null,
     retained: drink != null ? final - drink : null,
-    pts, pours, final, dose, planText, targetRate,
+    pts, pours, final, dose, planText, targetRate, quality,
     clockOffset: t0,
     recorded: pts.at(-1).t,
     ratio: dose ? final / dose : null,
@@ -162,5 +242,8 @@ export function brewSummary(a) {
     plan: a.planText || "",
     checkpoints: a.checkpoints.map((c) => ({ time: mmss(c.t), targetG: c.g, actualG: r1(c.actual),
       reachedAt: mmss(c.reached), marginS: r1(c.margin) })),
+    // what the cleaning did: times above are from the first water, with anything on the scale before it subtracted
+    quality: { ...a.quality, firstWaterAtS: r1(a.clockOffset) },
+    analysisVersion: ANALYSIS_VERSION,
   };
 }

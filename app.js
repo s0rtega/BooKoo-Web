@@ -34,7 +34,7 @@ const store = {
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const AUTOSTART_GRAMS = 1.0;     // weight that triggers an armed brew
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-05 · save files";
+const APP_VERSION = "2026-12-05 · save panel";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -453,10 +453,10 @@ async function backupAll() {
     profile: store.get(PROFILE_KEY) || "", settings: loadJson(SETTINGS_KEY, null), practice: loadJson(PRACTICE_KEY, []) });
   const d = new Date(), p = (n) => String(n).padStart(2, "0");
   const name = `pourover-coach-backup-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.json`;
-  if (await saveFile(name, JSON.stringify(data)) === "cancelled") return;
+  const how = await saveFile(name, JSON.stringify(data));
   store.set(BACKUP_KEY, data.createdAt);
   renderBackup();
-  $("backupStatus").textContent = `Saved ${name}: ${data.history.length} brews, ${data.coffees.length} coffees, ${data.recipes.length} recipes. Keep it in Files or iCloud. Your API key is not in it.`;
+  $("backupStatus").textContent = `${how === "panel" ? "Save it with the panel below:" : "Saved"} ${name}: ${data.history.length} brews, ${data.coffees.length} coffees, ${data.recipes.length} recipes. Keep it in Files or iCloud. Your API key is not in it.`;
 }
 
 async function restoreFrom(file) {
@@ -598,22 +598,31 @@ function selectOnTap(el) { const i = el.querySelector("input"); i?.addEventListe
 
 const IS_MOBILE = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
-/**
- * Save a text file. Phone browsers like Bluefy ignore <a download>, so on a phone the share sheet comes first
- * (Save to Files, AirDrop, or send it in a chat), retried as plain text if the type is refused; if no sheet can
- * take a file, a panel offers to copy the data or share it as text. Resolves to "shared", "cancelled", "downloaded" or "panel".
- */
-async function saveFile(name, text, type = "application/json") {
-  if (navigator.share && navigator.canShare) {
-    for (const t of [type, "text/plain"]) {
-      const file = new File([text], name, { type: t });
-      let ok = false;
-      try { ok = navigator.canShare({ files: [file] }); } catch { /* treat as no */ }
-      if (!ok) continue;
-      try { await navigator.share({ files: [file], title: name }); return "shared"; }
-      catch (err) { if (err?.name === "AbortError") return "cancelled"; }
+/** Share `text` as a file through the share sheet, as `type` and then as plain text. Resolves to "shared", "cancelled" or a reason it failed. */
+async function shareFile(name, text, type) {
+  if (!navigator.share || !navigator.canShare) return "no share sheet for files";
+  let why = "files not accepted";
+  for (const t of [type, "text/plain"]) {
+    const file = new File([text], name, { type: t });
+    let ok = false;
+    try { ok = navigator.canShare({ files: [file] }); } catch { /* treat as no */ }
+    if (!ok) continue;
+    const t0 = performance.now();
+    try { await navigator.share({ files: [file], title: name }); return "shared"; }
+    catch (err) {
+      // a real cancel comes after the sheet was open a while; an instant AbortError is the browser refusing
+      if (err?.name === "AbortError" && performance.now() - t0 > 1500) return "cancelled";
+      why = `${err?.name || "error"}${err?.message ? ": " + err.message : ""}`;
     }
   }
+  return why;
+}
+
+/**
+ * Save a text file. On a computer: a normal download. Phone browsers like Bluefy ignore downloads, so on a phone
+ * a panel opens at once with Share file (Save to Files, or send it in a chat), Share as text and Copy, each its own tap.
+ */
+async function saveFile(name, text, type = "application/json") {
   if (!IS_MOBILE) {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([text], { type }));
@@ -622,34 +631,42 @@ async function saveFile(name, text, type = "application/json") {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     return "downloaded";
   }
-  showSavePanel(name, text);
+  showSavePanel(name, text, type);
   return "panel";
 }
 
-/** Last resort on a phone: copy the file's text, or share it as text, from a fresh tap. */
-function showSavePanel(name, text) {
+function showSavePanel(name, text, type) {
   document.getElementById("savePanel")?.remove();
   const box = document.createElement("div");
   box.id = "savePanel";
   box.style.cssText = "position:fixed;inset:auto 0 0 0;z-index:50;background:var(--panel,#fff);color:var(--ink,#000);padding:16px;border-top:2px solid #888;box-shadow:0 -4px 16px rgba(0,0,0,.3);max-height:70vh;overflow:auto";
-  box.innerHTML = `<p style="margin:0 0 8px"><b>${escapeHtml(name)}</b><br>This browser can't save files directly. Copy the data and paste it into a note or a chat, or share it as text.</p>
-    <div class="controls"><button class="primary" data-act="copy">Copy the data</button><button data-act="text">Share as text</button><button data-act="close">Close</button></div>
+  box.innerHTML = `<p style="margin:0 0 8px"><b>${escapeHtml(name)}</b> (${Math.max(1, Math.round(text.length / 1000))} kB)<br>
+    <b>Share file</b> → Save to Files, or send it to a chat. If that doesn't work, <b>Copy</b> and paste it into a chat or a note.</p>
+    <div class="controls"><button class="primary" data-act="file">Share file</button><button data-act="copy">Copy</button>
+      <button data-act="text">Share as text</button><button data-act="close">Close</button></div>
     <p class="note" data-act="status" style="margin:6px 0"></p>
-    <textarea readonly rows="6" style="width:100%;font-size:11px"></textarea>`;
+    <textarea readonly rows="5" style="width:100%;font-size:11px"></textarea>`;
   const ta = box.querySelector("textarea"); ta.value = text;
   const status = box.querySelector('[data-act="status"]');
   box.addEventListener("click", async (e) => {
     const act = e.target.dataset?.act;
     if (act === "close") box.remove();
+    if (act === "file") {
+      status.textContent = "Opening the share sheet…";
+      const r = await shareFile(name, text, type);
+      status.textContent = r === "shared" ? "Done." : r === "cancelled" ? "Cancelled." : `This browser won't share it as a file (${r}). Use Copy instead.`;
+    }
     if (act === "copy") {
-      try { await navigator.clipboard.writeText(text); status.textContent = `Copied (${Math.round(text.length / 1000)} kB). Paste it where you need it.`; }
-      catch { ta.focus(); ta.select(); ta.setSelectionRange(0, text.length); status.textContent = "Selected: tap Copy in the menu."; }
+      try { await navigator.clipboard.writeText(text); status.textContent = "Copied. Paste it where you need it."; }
+      catch { ta.focus(); ta.setSelectionRange(0, text.length); status.textContent = "Selected: tap Copy in the menu that appears."; }
     }
     if (act === "text") {
-      try { await navigator.share({ title: name, text }); } catch (err) { if (err?.name !== "AbortError") status.textContent = "Sharing as text isn't available here: use Copy."; }
+      try { await navigator.share({ title: name, text }); status.textContent = "Done."; }
+      catch (err) { status.textContent = err?.name === "AbortError" ? "Cancelled." : `Sharing as text isn't available here (${err?.name}). Use Copy.`; }
     }
   });
   document.body.appendChild(box);
+  box.scrollIntoView?.({ block: "end" });
 }
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

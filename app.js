@@ -9,6 +9,7 @@ import { COFFEE_FIELDS, daysOffRoast, restNote, coffeeTitle, coffeeStats, coffee
 import { TASTING_STEPS, FLAVOUR_GROUPS, TRAINING } from "./tasting.js";
 import { BrewCamera, cameraSupported, pickMime } from "./video.js";
 import { Beeper } from "./sounds.js";
+import { VoicePlayer, stepClips, planClips } from "./voice.js";
 import { pourSteps, cuesFromPlan, scaleRecipe, withHolds, planFromSteps, steadyWeight, doseAdvice, PourGuide, paceTone } from "./guide.js";
 import { DRILLS, scoreSteady, StopDrill, scoreStops, scorePulses, practiceStats } from "./practice.js";
 import { TIERS, compactHistory, brewTotal, buildBackup, planRestore, backupDue } from "./storage.js";
@@ -34,7 +35,7 @@ const store = {
 };
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-06 · voice and camera";
+const APP_VERSION = "2026-12-06 · recorded voice";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -271,7 +272,7 @@ function startBrew() {
   if (state.practice) finishPractice(true);
   primeAudio();
   state.guide = state.plan.length ? new PourGuide(state.plan) : null;
-  state.guideNow = null; state.paceMem = {};
+  state.guideNow = null; state.paceMem = {}; state.voiceSaid = new Set();
   saveSettings();
   if (Number($("dose").value) > 0) { // ratio on the scale (firmware ≥ 4, ratio mode): the scale echoes the dose when it takes it
     const dose = Number($("dose").value);
@@ -1054,7 +1055,7 @@ function primeSpeech() {
   // iOS only lets a page speak after a tap: say something (silently) once, inside the Start tap.
   // An empty utterance doesn't always count, so it is a real word at volume 0.
   state.cueIdx = 0; state.cueShown = null; state.speechLog = [];
-  if (!$("speakCues").checked || !("speechSynthesis" in window)) return;
+  if (!$("speakCues").checked || state.plan.length || !("speechSynthesis" in window)) return;
   try {
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance("ready"); u.volume = 0;
@@ -1089,8 +1090,8 @@ function speakDueCues(t) {
     state.cueIdx++;
     if (t > at + 10) continue; // long past (e.g. recording started late): skip it
     state.cueShown = { say: c.say, at: performance.now() };
-    if ($("speakCues").checked && "speechSynthesis" in window) {
-      // Safari drops an utterance spoken right after cancel(): only cancel when something is still being said,
+    if ($("speakCues").checked && !state.guide && "speechSynthesis" in window) {
+      // with a plan the guide speaks recorded clips instead (voiceStep). Safari drops an utterance spoken right after cancel(): only cancel when something is still being said,
       // and speak a moment later
       try {
         if (speechSynthesis.speaking || speechSynthesis.pending) { speechSynthesis.cancel(); setTimeout(() => sayCue(c.say), 120); }
@@ -1146,6 +1147,7 @@ function initCoach() {
   };
   $("forgetKey").onclick = () => { store.del(KEY_KEY); $("apiKey").value = ""; $("keyStatus").textContent = "Key removed from this phone."; };
   $("speakCues").addEventListener("change", saveSettings);
+$("voiceTest").onclick = () => voice.say(["test"]);
   for (let i = 1; i <= 10; i++) {
     const b = document.createElement("button");
     b.type = "button"; b.textContent = String(i); b.setAttribute("aria-pressed", "false");
@@ -1575,12 +1577,39 @@ function scaleAndUse(r, dose) {
 // ------------------------------------------------------------------ guided pouring and tones
 const beeper = new Beeper();
 /** iOS only plays sound after a tap: unlock the tones inside the Start (or Test tones) tap. */
-function primeAudio() { try { beeper.unlock(); } catch { /* no sound */ } }
+function primeAudio() {
+  try { beeper.unlock(); } catch { /* no sound */ }
+  // the spoken cues: recorded clips, unlocked inside this tap like the tones
+  try { if ($("speakCues").checked && state.plan.length) voice.prepare(planClips(pourSteps(state.plan), whereFor)); } catch { /* no voice */ }
+}
+const voice = new VoicePlayer();
+voice.log = (m) => logSpeech("voice", m);
+/** The recipe's pour style for a step ("spiral out and back"), from its pour windows. */
+function whereFor(step) {
+  const win = (state.rec?.steps || activeRecipe()?.steps || []).find((w) => Math.abs(w.toG - step.to) < 0.5);
+  return win?.where || "";
+}
+/** Say each pour once: the bloom as it starts, every other pour as soon as it's next, and "hands off" at the end. */
+function voiceStep(r) {
+  if (!$("speakCues").checked || !state.guide) return;
+  const said = (state.voiceSaid ??= new Set()), steps = state.guide.steps;
+  if (r.phase === "done") {
+    if (!said.has("end")) { said.add("end"); voice.say(["hands-off"]); logSpeech("hands off", "clip"); }
+    return;
+  }
+  const st = r.step;
+  if (!st || said.has(st.i) || (st.i === 0 && r.phase !== "pour")) return;
+  said.add(st.i);
+  const clips = stepClips(st, { last: st.i === steps.length - 1 && st.i > 0, where: whereFor(st) });
+  voice.say(clips);
+  logSpeech(clips.join(" "), "clip");
+}
 const SOUNDS = Object.fromEntries(["tick", "go", "stop", "fast", "slow"].map((n) => [n, () => beeper.play(n)]));
 function guideStep(t) {
   if (!state.guide || state.rec?.dryAt != null) return;
   const r = state.guide.update(t, waterG());
   state.guideNow = r; state.guideT = t;
+  voiceStep(r);
   if (!$("tones").checked) return;
   for (const ev of r.events) SOUNDS[ev]?.();
   if (r.phase === "pour") { const p = paceTone(t, state.live.flowS, state.targetRate, state.paceMem); if (p) SOUNDS[p](); }

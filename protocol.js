@@ -202,6 +202,7 @@ export function toExportJson(session) {
     recipeId: session.recipeId ?? null,
     steps: session.steps ?? null,
     ...(session.videoLog?.length ? { videoLog: session.videoLog } : {}),
+    ...(session.speechLog?.length ? { speechLog: session.speechLog } : {}), // what happened to each spoken cue
     points: session.points.map((p) => ({
       time: Math.round(p.t * 100) / 100,
       weight: Math.round(p.g * 100) / 100,

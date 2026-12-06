@@ -33,7 +33,7 @@ const store = {
 };
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-05 · pour windows";
+const APP_VERSION = "2026-12-06 · camera watchdog";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -326,6 +326,7 @@ function beginRecording(fromWater, lead = [], baselineG = 0) {
     baselineG, // grams on the scale when the water started (coffee added after the tare): not water
     appVersion: APP_VERSION,
     videoLog: state.videoLog?.length ? [...state.videoLog] : undefined, // camera problems while waiting for the water
+    speechLog: state.speechLog?.length ? [...state.speechLog] : undefined,
     steps: activeRecipe()?.steps ?? null,
     tareEvents: state.arm?.tares || [],
     points: [], events: [], name: $("name").value.trim(), dose: Number($("dose").value) || null,
@@ -1000,9 +1001,30 @@ function loadSettings() {
 // ------------------------------------------------------------------ spoken cues
 const CUE_LEAD_S = 2; // say each cue slightly early, so you're ready when the stage starts
 function primeSpeech() {
-  // iOS only lets a page speak after a tap: say nothing once, inside the Start tap
-  state.cueIdx = 0; state.cueShown = null;
-  try { if ($("speakCues").checked && "speechSynthesis" in window) speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch { /* no speech */ }
+  // iOS only lets a page speak after a tap: say something (silently) once, inside the Start tap.
+  // An empty utterance doesn't always count, so it is a real word at volume 0.
+  state.cueIdx = 0; state.cueShown = null; state.speechLog = [];
+  if (!$("speakCues").checked || !("speechSynthesis" in window)) return;
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance("ready"); u.volume = 0;
+    speechSynthesis.speak(u);
+  } catch (err) { logSpeech("prime", `${err.name}: ${err.message}`); }
+}
+/** What happened to each spoken cue, kept in the brew file: says whether iPhone spoke it, failed, or ignored it. */
+function logSpeech(say, what) {
+  const t = state.rec ? Math.round((performance.now() - state.rec.t0) / 100) / 10 : null;
+  state.speechLog = [...(state.speechLog || []), `${t ?? "-"} s "${say}": ${what}`].slice(-30);
+  if (state.rec) state.rec.speechLog = state.speechLog;
+}
+function sayCue(text) {
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = navigator.language || "en-US"; u.rate = 1.05; u.volume = 1;
+  u.onstart = () => logSpeech(text, "spoken");
+  u.onerror = (e) => logSpeech(text, `error ${e.error || ""}`);
+  setTimeout(() => { if (!u.started) logSpeech(text, "not started after 3 s (muted or blocked by iPhone?)"); }, 3000);
+  u.addEventListener("start", () => { u.started = true; });
+  speechSynthesis.speak(u);
 }
 function speakDueCues(t) {
   const cues = state.cues;
@@ -1014,7 +1036,12 @@ function speakDueCues(t) {
     if (t > at + 10) continue; // long past (e.g. recording started late): skip it
     state.cueShown = { say: c.say, at: performance.now() };
     if ($("speakCues").checked && "speechSynthesis" in window) {
-      try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(c.say)); } catch { /* no speech */ }
+      // Safari drops an utterance spoken right after cancel(): only cancel when something is still being said,
+      // and speak a moment later
+      try {
+        if (speechSynthesis.speaking || speechSynthesis.pending) { speechSynthesis.cancel(); setTimeout(() => sayCue(c.say), 120); }
+        else sayCue(c.say);
+      } catch (err) { logSpeech(c.say, `${err.name}: ${err.message}`); }
     }
   }
 }

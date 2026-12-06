@@ -40,30 +40,101 @@ export const cameraSupported = () => !!(navigator.mediaDevices?.getUserMedia && 
 export class BrewCamera {
   constructor(canvas, overlay) {
     this.canvas = canvas; this.overlay = overlay;
-    this.video = Object.assign(document.createElement("video"), { muted: true, playsInline: true, autoplay: true });
-    this.video.setAttribute("playsinline", "");
+    // The camera plays in a <video> that is only a source for the canvas. It must be in the page: iPhone pauses a
+    // muted video it considers invisible (not in the document), and the camera picture then freezes mid-brew
+    // while the numbers drawn on top keep going.
+    this.video = Object.assign(document.createElement("video"), { muted: true, playsInline: true });
+    this.video.setAttribute("playsinline", ""); this.video.setAttribute("aria-hidden", "true");
+    Object.assign(this.video.style, { position: "fixed", left: "0", bottom: "0", width: "2px", height: "2px", opacity: "0.01", pointerEvents: "none", zIndex: "-1" });
     this.stream = null; this.recorder = null; this.chunks = []; this.facing = "user"; this.raf = 0;
     this.problems = []; // what went wrong while recording, for the brewer and the brew file
+    this.frameAt = 0; this.stallAt = null; this.reopening = false; this.lastReopen = -1e9;
   }
 
   get on() { return !!this.stream; }
   get recording() { return this.recorder?.state === "recording"; }
 
+  /** A problem, with the time into the recording, kept for the brew file. */
+  note(msg) {
+    const s = this.startedAt ? `${((Date.now() - this.startedAt.getTime()) / 1000).toFixed(0)} s: ` : "";
+    if (this.problems.length < 20) this.problems.push(s + msg);
+  }
+
+  async getCamera(facing) {
+    return navigator.mediaDevices.getUserMedia({
+      audio: false, video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+    });
+  }
+
+  /** Play a camera stream in the source video, and say when the camera stops or the video is paused. */
+  async attach(stream) {
+    this.stream = stream;
+    for (const tr of stream.getVideoTracks()) {
+      tr.onmute = () => this.note("camera muted by the phone");
+      tr.onunmute = () => this.note("camera back");
+      tr.onended = () => this.note("camera ended");
+    }
+    if (!this.video.isConnected) document.body.appendChild(this.video);
+    this.video.onpause = () => { if (this.stream === stream) { this.note("camera preview paused by the browser"); this.video.play().catch(() => {}); } };
+    this.video.srcObject = stream;
+    await this.video.play().catch(() => {});
+    await new Promise((ok) => (this.video.videoWidth ? ok() : this.video.addEventListener("loadedmetadata", ok, { once: true })));
+    this.frameAt = performance.now(); this.stallAt = null;
+    this.watchFrames();
+  }
+
+  /** Count the frames the camera delivers (new frame → frameAt), so a frozen picture is noticed. */
+  watchFrames() {
+    const v = this.video;
+    if (v.requestVideoFrameCallback) {
+      const id = this.watchId = (this.watchId || 0) + 1; // one chain of callbacks per stream
+      const cb = () => { this.frameAt = performance.now(); if (this.stream && id === this.watchId) v.requestVideoFrameCallback(cb); };
+      v.requestVideoFrameCallback(cb);
+    } else this.lastTime = -1;
+  }
+
+  /** Called every drawn frame: no new camera frame for 1.5 s → play again; for 4 s → open the camera again. */
+  checkFrames(now) {
+    const v = this.video;
+    if (!v.requestVideoFrameCallback && v.currentTime !== this.lastTime) { this.lastTime = v.currentTime; this.frameAt = now; }
+    const stale = now - this.frameAt;
+    if (stale < 1500) { if (this.stallAt != null) { this.note(`camera picture moving again after ${((now - this.stallAt) / 1000).toFixed(1)} s`); this.stallAt = null; } return; }
+    if (this.stallAt == null) {
+      this.stallAt = now;
+      const tr = this.stream?.getVideoTracks()[0];
+      this.note(`camera picture froze (video ${v.paused ? "paused" : "playing"}, readyState ${v.readyState}, track ${tr ? `${tr.readyState}${tr.muted ? " muted" : ""}` : "none"}, page ${document.visibilityState})`);
+      v.play().catch((e) => this.note(`play: ${e.name}`));
+    } else if (stale > 4000 && !this.reopening && now - this.lastReopen > 8000 && document.visibilityState === "visible") {
+      this.reopen();
+    }
+  }
+
+  /** Get a fresh camera stream and keep drawing (and recording) on the same canvas. */
+  async reopen() {
+    this.reopening = true; this.lastReopen = performance.now();
+    const old = this.stream;
+    try {
+      const fresh = await this.getCamera(this.facing);
+      if (this.stream !== old) { fresh.getTracks().forEach((t) => t.stop()); return; } // closed meanwhile
+      old?.getTracks().forEach((t) => t.stop());
+      await this.attach(fresh);
+      this.note("camera reopened");
+    } catch (err) {
+      this.note(`camera reopen failed: ${err?.name || ""} ${err?.message || ""}`.trim());
+    } finally { this.reopening = false; }
+  }
+
   async open(facing = this.facing) {
     this.close();
     this.facing = facing;
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: false, video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
-    });
-    this.video.srcObject = this.stream;
-    await this.video.play().catch(() => {});
-    await new Promise((ok) => (this.video.videoWidth ? ok() : this.video.addEventListener("loadedmetadata", ok, { once: true })));
+    await this.attach(await this.getCamera(facing));
     const { w, h } = fitSize(this.video.videoWidth, this.video.videoHeight);
     this.canvas.width = w; this.canvas.height = h;
     const ctx = this.canvas.getContext("2d");
     const draw = () => {
       ctx.drawImage(this.video, 0, 0, w, h);
       try { this.overlay?.(ctx, w, h); } catch { /* never break the video for the overlay */ }
+      try { if (this.stream) this.checkFrames(performance.now()); } catch { /* never break the video for the watchdog */ }
       this.raf = requestAnimationFrame(draw);
     };
     draw();
@@ -72,8 +143,11 @@ export class BrewCamera {
   close() {
     if (this.recording) this.recorder.stop();
     cancelAnimationFrame(this.raf);
-    this.stream?.getTracks().forEach((t) => t.stop());
-    this.stream = null; this.video.srcObject = null;
+    const s = this.stream;
+    this.stream = null;
+    s?.getTracks().forEach((t) => { t.onmute = t.onunmute = t.onended = null; t.stop(); });
+    this.video.onpause = null; this.video.srcObject = null;
+    this.video.remove();
   }
 
   /** Start recording what the canvas shows (camera + numbers). Falls back to the plain camera if the canvas can't be captured. */
@@ -110,12 +184,12 @@ export class BrewCamera {
         const blob = chunks.length ? new Blob(chunks, { type: type.split(";")[0] }) : null;
         const secs = (performance.now() - t0) / 1000;
         if (blob && secs > 5) this.partS = partLength(blob.size / secs);
-        if (!blob) this.problems.push(`part ${this.parts.length}: the recorder gave no data (${type})`);
+        if (!blob) this.note(`part ${this.parts.length}: the recorder gave no data (${type})`);
         ok(blob);
       };
       rec.onstop = finish;
     });
-    rec.onerror = (e) => this.problems.push(`recorder error: ${e?.error?.name || ""} ${e?.error?.message || e?.type || ""}`.trim());
+    rec.onerror = (e) => this.note(`recorder error: ${e?.error?.name || ""} ${e?.error?.message || e?.type || ""}`.trim());
     this.finishers = [...(this.finishers || []), () => finish()];
     rec.ondataavailable = (e) => {
       if (!e.data?.size) return;

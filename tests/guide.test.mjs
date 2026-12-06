@@ -88,3 +88,20 @@ test("planFromSteps: flat while waiting, a ramp across each pour window", () => 
   assert.equal(planFromSteps(steps), "0:10=45,0:45=45,1:00=120,1:15=120,1:27=180");
   assert.deepEqual(pourSteps(planFromSteps(steps)).map((s) => [s.startAt, s.endBy, s.to]), [[0, 10, 45], [45, 60, 120], [75, 87, 180]]);
 });
+
+test("an overshoot past a target is still that pour: the guide waits, it doesn't jump to the next step", () => {
+  // 4th pour to 230 g overshot to 238 g (brew 2026-12-06): the screen said "POUR to 300" during the wait
+  const g = new PourGuide("1:45=180,1:55=230,2:15=230,2:30=300");
+  g.update(100, 180); g.update(105, 180.5); g.update(110, 210);
+  let r = g.update(113, 229); r = g.update(113.6, 231); // held at the target: step done
+  for (const [t, w] of [[114, 233], [114.5, 236], [115, 238.1]]) { r = g.update(t, w); assert.equal(r.phase, "wait", `${t}s ${w}g`); }
+  for (let t = 115.2; t < 130; t += 0.5) { r = g.update(t, 238.1); assert.equal(r.phase, "wait"); assert.deepEqual(r.events.filter((e) => e === "go"), []); }
+  r = g.update(131, 242); assert.equal(r.phase, "pour"); assert.equal(r.step.to, 300); // starting early, after it settled: guided
+});
+
+test("pouring straight on into the next step is noticed without a pause", () => {
+  const g = new PourGuide("0:10=50,0:40=50,1:00=120");
+  g.update(0, 0); g.update(8, 50); g.update(8.6, 50.5);
+  let r = g.update(9, 55); assert.equal(r.phase, "wait");
+  r = g.update(10, 68); assert.equal(r.phase, "pour"); assert.equal(r.step.to, 120);
+});

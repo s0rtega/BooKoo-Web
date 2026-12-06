@@ -133,18 +133,23 @@ export class PourGuide {
   constructor(plan, { lead = 6, holdS = 0.5, tol = 1.5 } = {}) {
     this.steps = pourSteps(plan); this.lead = lead; this.holdS = holdS; this.tol = tol;
     this.i = 0; this.heldSince = null; this.fired = new Set();
+    this.peak = 0; this.lastRiseT = 0; this.restG = null; // where the weight settled after the last pour
   }
   once(key, events, name) { if (!this.fired.has(key)) { this.fired.add(key); events.push(name); } }
   update(t, g) {
     const events = [];
     let step = this.steps[this.i];
+    if (g > this.peak + 0.3) { this.peak = g; this.lastRiseT = t; }
     // done with this step once the weight has held at the target
     if (step && g >= step.to - this.tol) {
       this.heldSince ??= t;
-      if (t - this.heldSince >= this.holdS) { this.i++; this.heldSince = null; step = this.steps[this.i]; }
+      if (t - this.heldSince >= this.holdS) { this.i++; this.heldSince = null; this.restG = null; step = this.steps[this.i]; }
     } else this.heldSince = null;
     if (!step) return { phase: "done", step: null, toGo: 0, nextIn: null, events };
-    const early = g > step.from + 3; // already pouring the next step
+    // the pour has stopped once the weight hasn't risen for a second: an overshoot past the last target is still that pour
+    if (this.restG == null && t - this.lastRiseT >= 1) this.restG = Math.max(step.from, this.peak);
+    // already pouring the next step: rising again after the weight settled, or far past the last target
+    const early = (this.restG != null && g > this.restG + 3) || g > step.from + Math.max(15, (step.to - step.from) / 4);
     if (t < step.startAt - 0.2 && !early) {
       const nextIn = step.startAt - t;
       if (step.i > 0) for (const n of [3, 2, 1]) if (nextIn <= n && nextIn > n - 1) this.once(`${step.i}:${n}`, events, "tick");

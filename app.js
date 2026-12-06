@@ -34,7 +34,7 @@ const store = {
 };
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-06 · scale check";
+const APP_VERSION = "2026-12-06 · voice and camera";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -640,8 +640,13 @@ function endVideo() {
   cappedClip = null;
   if (!clip && !cam?.on) return null;
   const done = Promise.resolve(clip).then((f) => {
-    const problems = cam?.problems || [];
+    const problems = cam?.problems || [], camLog = cam?.log || [];
     cam?.close();
+    // what the camera handled by itself (paused for a cue, restarted) is kept in the brew file without an alert
+    if (!problems.length && camLog.length) {
+      state.videoLog = [...(state.videoLog || []), `camera: ${camLog.join("; ")}`].slice(-10);
+      if (state.lastId) updateHistory(state.lastId, { videoLog: state.videoLog });
+    }
     if (problems.length || (!f && !state.videoLog?.length)) { setTimeout(() => videoProblem(f ? "The video may be incomplete" : "No video was recorded", { message: problems.join("; ") }), 0); }
     if (!f) return f;
     if ($("camOn").checked) {
@@ -1065,8 +1070,12 @@ function logSpeech(say, what) {
 function sayCue(text) {
   const u = new SpeechSynthesisUtterance(text);
   u.lang = navigator.language || "en-US"; u.rate = 1.05; u.volume = 1;
-  u.onstart = () => logSpeech(text, "spoken");
-  u.onerror = (e) => logSpeech(text, `error ${e.error || ""}`);
+  // iPhone pauses the camera while it speaks; restarting the camera cuts the voice off. Let it pause, then resume.
+  const t0 = performance.now();
+  cam?.yieldToSpeech(Math.min(9000, 1500 + text.length * 90));
+  u.onstart = () => logSpeech(text, "started");
+  u.onend = () => { logSpeech(text, `finished in ${((performance.now() - t0) / 1000).toFixed(1)} s`); cam?.resume(); };
+  u.onerror = (e) => { logSpeech(text, `error ${e.error || ""}`); cam?.resume(); };
   setTimeout(() => { if (!u.started) logSpeech(text, "not started after 3 s (muted or blocked by iPhone?)"); }, 3000);
   u.addEventListener("start", () => { u.started = true; });
   speechSynthesis.speak(u);

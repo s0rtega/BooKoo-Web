@@ -49,15 +49,33 @@ export class BrewCamera {
     this.stream = null; this.recorder = null; this.chunks = []; this.facing = "user"; this.raf = 0;
     this.problems = []; // what went wrong while recording, for the brewer and the brew file
     this.frameAt = 0; this.stallAt = null; this.reopening = false; this.lastReopen = -1e9;
+    this.holdUntil = 0; // while a cue is spoken: iPhone pauses the camera for the speech, and restarting it silences the voice
+    this.log = []; // everything, for the brew file; problems: only what the brewer should hear about
   }
 
   get on() { return !!this.stream; }
   get recording() { return this.recorder?.state === "recording"; }
 
-  /** A problem, with the time into the recording, kept for the brew file. */
-  note(msg) {
+  /** A note with the time into the recording, kept for the brew file. minor: handled by itself, no need to tell the brewer. */
+  note(msg, minor = false) {
     const s = this.startedAt ? `${((Date.now() - this.startedAt.getTime()) / 1000).toFixed(0)} s: ` : "";
-    if (this.problems.length < 20) this.problems.push(s + msg);
+    if (this.log.length < 40) this.log.push(s + msg);
+    if (!minor && this.problems.length < 20) this.problems.push(s + msg);
+  }
+
+  /**
+   * A cue is about to be spoken: let the camera pause for it (iPhone pauses other media while it speaks) and don't
+   * restart it until the speech ends (resume()) or `ms` has passed. The picture holds still for those seconds.
+   */
+  yieldToSpeech(ms) { this.holdUntil = performance.now() + ms; }
+  resume() {
+    if (!this.holdUntil) return;
+    this.holdUntil = 0;
+    if (this.stream && this.video.paused) this.video.play().catch(() => {});
+  }
+  get holding() {
+    if (this.holdUntil && performance.now() >= this.holdUntil) this.resume();
+    return !!this.holdUntil;
   }
 
   async getCamera(facing) {
@@ -70,12 +88,17 @@ export class BrewCamera {
   async attach(stream) {
     this.stream = stream;
     for (const tr of stream.getVideoTracks()) {
-      tr.onmute = () => this.note("camera muted by the phone");
-      tr.onunmute = () => this.note("camera back");
+      tr.onmute = () => this.note("camera muted by the phone", this.holding);
+      tr.onunmute = () => this.note("camera back", true);
       tr.onended = () => this.note("camera ended");
     }
     if (!this.video.isConnected) document.body.appendChild(this.video);
-    this.video.onpause = () => { if (this.stream === stream) { this.note("camera preview paused by the browser"); this.video.play().catch(() => {}); } };
+    this.video.onpause = () => {
+      if (this.stream !== stream) return;
+      if (this.holding) { this.note("camera paused while a cue is spoken", true); return; } // resume() restarts it
+      this.note("camera preview paused by the browser", true);
+      this.video.play().catch(() => {});
+    };
     this.video.srcObject = stream;
     await this.video.play().catch(() => {});
     await new Promise((ok) => (this.video.videoWidth ? ok() : this.video.addEventListener("loadedmetadata", ok, { once: true })));
@@ -97,12 +120,13 @@ export class BrewCamera {
   checkFrames(now) {
     const v = this.video;
     if (!v.requestVideoFrameCallback && v.currentTime !== this.lastTime) { this.lastTime = v.currentTime; this.frameAt = now; }
+    if (this.holding) { this.frameAt = now; return; } // paused on purpose for a spoken cue
     const stale = now - this.frameAt;
-    if (stale < 1500) { if (this.stallAt != null) { this.note(`camera picture moving again after ${((now - this.stallAt) / 1000).toFixed(1)} s`); this.stallAt = null; } return; }
+    if (stale < 1500) { if (this.stallAt != null) { this.note(`camera picture moving again after ${((now - this.stallAt) / 1000).toFixed(1)} s`, true); this.stallAt = null; } return; }
     if (this.stallAt == null) {
       this.stallAt = now;
       const tr = this.stream?.getVideoTracks()[0];
-      this.note(`camera picture froze (video ${v.paused ? "paused" : "playing"}, readyState ${v.readyState}, track ${tr ? `${tr.readyState}${tr.muted ? " muted" : ""}` : "none"}, page ${document.visibilityState})`);
+      this.note(`camera picture froze (video ${v.paused ? "paused" : "playing"}, readyState ${v.readyState}, track ${tr ? `${tr.readyState}${tr.muted ? " muted" : ""}` : "none"}, page ${document.visibilityState})`, true);
       v.play().catch((e) => this.note(`play: ${e.name}`));
     } else if (stale > 4000 && !this.reopening && now - this.lastReopen > 8000 && document.visibilityState === "visible") {
       this.reopen();
@@ -118,7 +142,7 @@ export class BrewCamera {
       if (this.stream !== old) { fresh.getTracks().forEach((t) => t.stop()); return; } // closed meanwhile
       old?.getTracks().forEach((t) => t.stop());
       await this.attach(fresh);
-      this.note("camera reopened");
+      this.note("camera reopened", true);
     } catch (err) {
       this.note(`camera reopen failed: ${err?.name || ""} ${err?.message || ""}`.trim());
     } finally { this.reopening = false; }
@@ -155,7 +179,7 @@ export class BrewCamera {
     if (!this.on || this.recording) return;
     this.mime = pickMime();
     this.useCanvas = !!this.canvas.captureStream;
-    this.parts = []; this.finishers = []; this.problems = [];
+    this.parts = []; this.finishers = []; this.problems = []; this.log = [];
     this.startedAt = new Date();
     this.partS = VIDEO.firstPartS;
     this.newPart();
@@ -207,6 +231,7 @@ export class BrewCamera {
   /** Stop and hand back the clip as a list of Files (one, or several parts), or null if nothing was recorded. */
   async stop() {
     if (!this.recording) return null;
+    if (this.stallAt != null) this.note("the camera picture was still frozen at the end of the recording");
     try { this.recorder.stop(); } catch (err) { this.problems.push(`stop: ${err.name} ${err.message}`); }
     // some recorders never report that they stopped: after 8 s, keep what they handed over
     const late = setTimeout(() => { this.problems.push("the recorder didn't finish within 8 s"); (this.finishers || []).forEach((f) => f()); }, 8000);

@@ -107,6 +107,14 @@ export function parseNotification(bytes) {
 }
 
 /** Build a weight packet (for the simulator and tests). */
+/** Build a powder-weight (dose) packet, as the scale sends when its dose is set (for the simulator and tests). */
+export function powderPacket(grams) {
+  const b = new Uint8Array(PACKET_LEN), w = Math.round(Math.abs(grams) * 100);
+  b.set([PRODUCT, TYPE_POWDER, grams < 0 ? 0x2d : 0x2b, w >> 16, (w >> 8) & 0xff, w & 0xff]);
+  b[19] = xor(b, 19);
+  return b;
+}
+
 export function weightPacket({ ms = 0, grams = 0, flow = 0, battery = 80, standbyMin = 15, beep = 1, smoothing = false }) {
   const b = new Uint8Array(PACKET_LEN);
   const w = Math.round(Math.abs(grams) * 100);
@@ -203,6 +211,7 @@ export function toExportJson(session) {
     steps: session.steps ?? null,
     ...(session.videoLog?.length ? { videoLog: session.videoLog } : {}),
     ...(session.speechLog?.length ? { speechLog: session.speechLog } : {}), // what happened to each spoken cue
+    ...(session.scaleLog?.length ? { scaleLog: session.scaleLog } : {}), // did the scale obey the app's commands
     points: session.points.map((p) => ({
       time: Math.round(p.t * 100) / 100,
       weight: Math.round(p.g * 100) / 100,
@@ -222,4 +231,24 @@ export function exportFileName(session, ext) {
   const d = new Date(session.startedAt);
   const pad = (n) => String(n).padStart(2, "0");
   return `brew-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.${ext}`;
+}
+
+// ------------------------------------------------------------------ did the scale obey?
+/**
+ * After "reset timer" + "start timer", the weight packets' milliseconds show whether the scale obeyed.
+ * beforeMs: the scale's ms just before the commands; samples: [{at (app ms), ms (scale ms)}] from the 3 s after.
+ *   { known, reset, running, hint }   hint: what to change on the scale, or "" when it obeyed.
+ * The timer commands only work in the scale's manual timing or ratio mode: in weight mode the timer never
+ * moves, and in auto mode the scale runs (and keeps) its own timer.
+ */
+export function timerResponse(beforeMs, samples) {
+  const s = (samples || []).filter((x) => Number.isFinite(x?.ms));
+  if (s.length < 3) return { known: false, reset: false, running: false, hint: "" };
+  const span = s.at(-1).at - s[0].at;
+  const running = s.at(-1).ms - s[0].ms >= Math.min(500, span / 2);
+  const reset = s.some((x) => x.ms <= 1500 || (beforeMs > 2000 && x.ms < beforeMs - 1000));
+  const hint = reset && running ? ""
+    : !running ? "The scale's timer didn't start: it's in weight mode. Switch the scale to its timer (or ratio) mode, manual, for the app to run its clock."
+    : "The scale ignored the app's timer reset and kept its own timer: it's probably in auto mode. Switch it to manual timer (or ratio) mode so its clock starts with the app's.";
+  return { known: true, reset, running, hint };
 }

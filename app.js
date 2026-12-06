@@ -1,6 +1,7 @@
 import {
   SERVICE, CHAR_COMMAND, CHAR_DATA, CMD, command, parseNotification, weightPacket,
   parsePlan, parseTime, pacing, fmtTime, toExportJson, toCsv, exportFileName, powderWeightCommand,
+  timerResponse, powderPacket,
 } from "./protocol.js";
 import { analyseBrew, brewSummary, BAND, LIFT_DROP, ANALYSIS_VERSION } from "./analysis.js";
 import { coachBrew, historyEntry, readBeanLabel, DEFAULT_PLAN } from "./coach.js";
@@ -33,7 +34,7 @@ const store = {
 };
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-06 · camera watchdog";
+const APP_VERSION = "2026-12-06 · scale check";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -83,12 +84,19 @@ async function connectBle() {
   } catch { /* this scale or browser doesn't notify there: the app's own start and stop detection is enough */ }
   device.addEventListener("gattserverdisconnected", () => onDisconnected("Scale disconnected"));
   let queue = Promise.resolve();
+  // Write the way the characteristic says it accepts (with a reply when it can: the phone then knows the scale got
+  // it), one at a time and a little apart: commands sent back to back (reset, then start) can be dropped.
+  const props = cmdChar.properties || {};
+  const withReply = props.write || !props.writeWithoutResponse;
+  const writeOne = (bytes) => withReply && cmdChar.writeValueWithResponse ? cmdChar.writeValueWithResponse(bytes)
+    : !withReply && cmdChar.writeValueWithoutResponse ? cmdChar.writeValueWithoutResponse(bytes) : cmdChar.writeValue(bytes);
+  scaleLog(`connected: commands ${withReply ? "with" : "without"} reply (write ${!!props.write}, without reply ${!!props.writeWithoutResponse}), FF12 notify ${state.ff12}`);
   return {
     name: device.name || "BOOKOO scale",
     // GATT allows one operation at a time: serialise writes
-    write: (bytes) => (queue = queue.then(() =>
-      (cmdChar.writeValueWithoutResponse ? cmdChar.writeValueWithoutResponse(bytes) : cmdChar.writeValue(bytes))
-    ).catch((err) => console.warn("write failed", err))),
+    write: (bytes) => (queue = queue.then(() => writeOne(bytes))
+      .catch((err) => { scaleLog(`command ${bytes[2]?.toString(16)} failed: ${err?.name || ""} ${err?.message || err}`); setStatus(`The scale didn't take a command (${err?.name || "error"}). Reconnect if it keeps happening.`); })
+      .then(() => new Promise((ok) => setTimeout(ok, 150)))),
     disconnect: () => device.gatt.connected && device.gatt.disconnect(),
   };
 }
@@ -138,6 +146,10 @@ class SimScale {
   }
   write(bytes) {
     const [, , cmd, d1] = bytes;
+    // ?scalemode=weight or ?scalemode=auto: a scale that ignores the timer commands, as a real one does in those modes
+    const mode = new URLSearchParams(location.search).get("scalemode");
+    if (mode && [CMD.timerStart, CMD.timerReset, CMD.timerStop].includes(cmd)) { if (mode === "auto") this.timerRunning = true; return; }
+    if (cmd === CMD.powderWeight) setTimeout(() => this.onBytes(powderPacket(((bytes[3] << 8) | bytes[4]) / 10)), 200);
     if (cmd === CMD.tare || cmd === CMD.tareAndStart) this.offset = this.raw;
     if (cmd === CMD.timerStart || cmd === CMD.tareAndStart) this.timerRunning = true;
     if (cmd === CMD.timerStop) this.timerRunning = false;
@@ -182,6 +194,7 @@ function onWeight(p) {
   // the scale's flow jumps around: a short running average (~1 s at 10 packets/s) is easier to pour to
   L.flowS = L.flowS === null ? L.flow : L.flowS + 0.25 * (L.flow - L.flowS);
   L.battery = p.battery;
+  timerCheckTick(p.ms);
   if (!state.batteryWarned && p.battery > 0 && p.battery < 20) {
     state.batteryWarned = true;
     if (!state.rec) setStatus(`Scale battery at ${p.battery}%: charge it soon, or it may switch off mid-brew.`);
@@ -254,12 +267,18 @@ function showPreBrew() {
 function startBrew() {
   endWeigh();
   state.videoLog = [];
+  state.scaleLog = (state.scaleLog || []).filter((l) => l.startsWith("connected")); state.timerHint = null;
   if (state.practice) finishPractice(true);
   primeAudio();
   state.guide = state.plan.length ? new PourGuide(state.plan) : null;
   state.guideNow = null; state.paceMem = {};
   saveSettings();
-  if (Number($("dose").value) > 0) state.link?.write(powderWeightCommand(Number($("dose").value))); // ratio on the scale (firmware ≥ 4)
+  if (Number($("dose").value) > 0) { // ratio on the scale (firmware ≥ 4, ratio mode): the scale echoes the dose when it takes it
+    const dose = Number($("dose").value);
+    state.doseSent = { g: dose, ok: false };
+    state.link?.write(powderWeightCommand(dose));
+    setTimeout(() => { if (state.doseSent?.g === dose && !state.doseSent.ok) scaleLog(`dose ${dose} g sent, the scale didn't echo it (ratio needs firmware 4.0+ and ratio mode)`); }, 3000);
+  }
   primeSpeech();
   state.last = null;
   $("result").classList.add("hidden");
@@ -317,7 +336,7 @@ function armedTick(g) {
 function beginRecording(fromWater, lead = [], baselineG = 0) {
   state.armed = false;
   // one clock: the scale's timer restarts at the first water too
-  if (fromWater) { send(CMD.timerReset); send(CMD.timerStart); }
+  if (fromWater) { startTimerCheck(); send(CMD.timerReset); send(CMD.timerStart); }
   const speed = state.link?.speed || 1;
   const t0 = lead.length ? lead[0].now : performance.now();
   state.rec = {
@@ -327,6 +346,7 @@ function beginRecording(fromWater, lead = [], baselineG = 0) {
     appVersion: APP_VERSION,
     videoLog: state.videoLog?.length ? [...state.videoLog] : undefined, // camera problems while waiting for the water
     speechLog: state.speechLog?.length ? [...state.speechLog] : undefined,
+    scaleLog: state.scaleLog?.length ? [...state.scaleLog] : undefined, // did the scale obey the app's commands
     steps: activeRecipe()?.steps ?? null,
     tareEvents: state.arm?.tares || [],
     points: [], events: [], name: $("name").value.trim(), dose: Number($("dose").value) || null,
@@ -342,6 +362,31 @@ function beginRecording(fromWater, lead = [], baselineG = 0) {
   $("dry").textContent = "Bed dry";
   setStatus(baselineG ? `Recording. ${baselineG} g was on the scale before the water (probably the coffee): it isn't counted as water.`
     : `Recording on ${state.link?.name || "scale"}`);
+}
+
+// ------------------------------------------------------------------ did the scale obey?
+/** A note about the scale's link, kept in the brew file (scaleLog). */
+function scaleLog(msg) {
+  const t = state.rec ? `${((performance.now() - state.rec.t0) / 1000).toFixed(1)} s ` : "";
+  state.scaleLog = [...(state.scaleLog || []), t + msg].slice(-20);
+  if (state.rec) state.rec.scaleLog = state.scaleLog;
+}
+/** Watch the scale's timer for 3 s after "reset + start": the weight packets' ms show if it obeyed. */
+function startTimerCheck() {
+  state.timerCheck = { beforeMs: state.lastScaleMs ?? 0, t0: performance.now(), samples: [] };
+}
+function timerCheckTick(ms) {
+  state.lastScaleMs = ms;
+  const c = state.timerCheck;
+  if (!c) return;
+  const now = performance.now();
+  if (now - c.t0 > 400) c.samples.push({ at: now, ms }); // give the commands time to arrive
+  if (now - c.t0 < 3400) return;
+  state.timerCheck = null;
+  const r = timerResponse(c.beforeMs, c.samples);
+  if (!r.known) return;
+  scaleLog(r.hint ? `timer: ${r.reset ? "reset" : "not reset"}, ${r.running ? "running" : "not running"} (ms ${c.beforeMs} → ${c.samples.at(-1)?.ms})` : "timer reset and started with the app");
+  if (r.hint && state.rec) { setStatus(r.hint); state.timerHint = r.hint; }
 }
 
 function stopBrew() {
@@ -1696,6 +1741,7 @@ function renderWeigh() {
 
 /** The scale reports the dose set on it (Ratio mode, firmware ≥ 4): offer it. */
 function onScaleDose(grams) {
+  if (state.doseSent && Math.abs(grams - state.doseSent.g) < 0.05 && !state.doseSent.ok) { state.doseSent.ok = true; scaleLog(`the scale took the dose: ${grams} g`); }
   if (!(grams > 0) || state.rec || Math.abs(grams - Number($("dose").value)) < 0.05) return;
   setStatus(`The scale's dose is ${grams.toFixed(1)} g.`);
   state.scaleDose = grams;

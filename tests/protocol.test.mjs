@@ -91,3 +91,19 @@ test("plans are bounded: 0–60 min, 0–5000 g, 30 points", async () => {
   assert.deepEqual(parsePlan("0:45=45,1e300=300,0:50=1e300,61:00=300,-1=5"), [{ t: 45, g: 45 }]);
   assert.equal(parsePlan(Array.from({ length: 50 }, (_, i) => `${i}=${i}`).join(",")).length, 30);
 });
+
+import { timerResponse } from "../protocol.js";
+test("timer check: obeyed, weight mode, auto mode (brew 2026-12-06: ms 3000 at the first water and never reset)", () => {
+  const seq = (at0, ms0, n, dms = 100) => Array.from({ length: n }, (_, i) => ({ at: at0 + i * 100, ms: ms0 + i * dms }));
+  assert.deepEqual(timerResponse(0, seq(0, 0, 3, 0).concat(seq(300, 100, 20))), { known: true, reset: true, running: true, hint: "" });
+  const weight = timerResponse(0, seq(0, 0, 25, 0));
+  assert.equal(weight.running, false); assert.match(weight.hint, /weight mode/);
+  const auto = timerResponse(2900, seq(0, 3000, 25));
+  assert.equal(auto.reset, false); assert.equal(auto.running, true); assert.match(auto.hint, /auto mode/);
+  assert.equal(timerResponse(0, []).known, false);
+});
+
+test("powder packet round-trips", async () => {
+  const { powderPacket } = await import("../protocol.js");
+  assert.deepEqual(parsePacket(powderPacket(20.5)), { type: "powder", grams: 20.5 });
+});

@@ -136,3 +136,11 @@ export function rowsToRecipe({ valve, bypass, rows }, dripper, oldCues = []) {
 }
 /** The last time of the plan, for a sanity check in lists. */
 export const pouringEnds = (r) => parsePlan(r.plan).at(-1)?.t ?? null;
+
+// ---- recipes published with the app (recipes.json): only offered, never added, changed or deleted by themselves
+const sameName = (a, b) => a.dripper === b.dripper && String(a.name).trim().toLowerCase() === String(b.name).trim().toLowerCase();
+/** have: keys already in the library (remember them, so a recipe you delete later isn't offered again). fresh: the ones to offer. */
+export function feedNews(feed, recipes, done = []) {
+  const all = feed.filter((r) => r.key && !done.includes(r.key)), mine = (r) => recipes.some((x) => sameName(x, r) || (x.dripper === r.dripper && x.plan === r.plan && x.doseG === r.doseG));
+  return { have: all.filter(mine).map((r) => r.key), fresh: all.filter((r) => !mine(r)) };
+}

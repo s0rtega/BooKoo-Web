@@ -1,0 +1,1011 @@
+{
+ "format": 1,
+ "recipes": [
+  {
+   "key": "kalita/alex-smith-dark-roast",
+   "name": "Kalita 185: Alex Smith two big pours (2021)",
+   "dripper": "kalita",
+   "plan": "0:10=50,1:15=200,2:30=350",
+   "doseG": 22,
+   "waterC": 96,
+   "grind": "medium-coarse",
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:10",
+     "toG": 50
+    },
+    {
+     "start": "0:45",
+     "end": "1:15",
+     "toG": 200,
+     "where": "slow"
+    },
+    {
+     "start": "2:00",
+     "end": "2:30",
+     "toG": 350,
+     "where": "slow"
+    }
+   ],
+   "notes": "96 C is hot for dark roast; go to 90 C if bitter. Expected total: about 3:30. Pour finish times may be coach's estimates. Source: https://pullandpourcoffee.com/dark-roast-kalita-recipe/",
+   "source": "pullandpourcoffee.com"
+  },
+  {
+   "key": "kalita/flat-bottom-pulses",
+   "name": "Flat-bottom pulses",
+   "dripper": "kalita",
+   "plan": "0:10=50,0:45=110,1:15=170,1:45=240,2:15=300",
+   "doseG": 20,
+   "waterC": 94,
+   "grind": "medium",
+   "notes": "Pulse pours of about 50–70 g, kept central. A shallow, wide bed extracts evenly and forgives pour technique. Also for Orea, April and other flat beds.",
+   "source": "PouroverCoach knowledge base"
+  },
+  {
+   "key": "kalita/goldsworthy-strong-1-13",
+   "name": "Kalita 185: Goldsworthy strong 1:13 (2016)",
+   "dripper": "kalita",
+   "plan": "0:05=40,0:57=150,1:27=250,2:12=350",
+   "doseG": 27,
+   "waterC": 95,
+   "grind": "medium-coarse (testers' setting)",
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:05",
+     "toG": 40,
+     "where": "spiral"
+    },
+    {
+     "start": "0:45",
+     "end": "0:57",
+     "toG": 150,
+     "where": "spiral"
+    },
+    {
+     "start": "1:15",
+     "end": "1:27",
+     "toG": 250,
+     "where": "spiral"
+    },
+    {
+     "start": "2:00",
+     "end": "2:12",
+     "toG": 350,
+     "where": "spiral"
+    }
+   ],
+   "notes": "One tester found it heavy and slightly sour with a Honduran coffee. Expected total: 2:45-3:00 (sources differ). Pour finish times may be coach's estimates. Source: https://www.baristamagazine.com/brewing-experiments-todd-goldsworthys-2016-world-brewers-cup-championship-recipe/",
+   "source": "baristamagazine.com"
+  },
+  {
+   "key": "kalita/liftee-fast-fine",
+   "name": "Kalita 185: Liftee fast and fine (2021)",
+   "dripper": "kalita",
+   "plan": "0:08=30,0:32=100,0:58=200,1:30=250",
+   "doseG": 16,
+   "waterC": 97,
+   "grind": "medium-fine (540 um)",
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:08",
+     "toG": 30
+    },
+    {
+     "start": "0:20",
+     "end": "0:32",
+     "toG": 100,
+     "where": "centre"
+    },
+    {
+     "start": "0:40",
+     "end": "0:58",
+     "toG": 200,
+     "where": "centre"
+    },
+    {
+     "start": "1:20",
+     "end": "1:30",
+     "toG": 250,
+     "where": "spiral"
+    }
+   ],
+   "notes": "Most likely to stall: avoid on an older steel Kalita. Expected total: about 2:10. Pour finish times may be coach's estimates. Source: https://pullandpourcoffee.com/very-okay-kalita-185-brew-recipe/",
+   "source": "pullandpourcoffee.com"
+  },
+  {
+   "key": "kalita/pull-and-pour-honey",
+   "name": "Kalita 185: Pull & Pour honey pulses (2026)",
+   "dripper": "kalita",
+   "plan": "0:10=48,1:00=128,1:27=192,1:57=256",
+   "doseG": 16,
+   "waterC": 96,
+   "grind": "medium-fine",
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:10",
+     "toG": 48,
+     "where": "spiral"
+    },
+    {
+     "start": "0:45",
+     "end": "1:00",
+     "toG": 128,
+     "where": "gentle"
+    },
+    {
+     "start": "1:15",
+     "end": "1:27",
+     "toG": 192,
+     "where": "gentle"
+    },
+    {
+     "start": "1:45",
+     "end": "1:57",
+     "toG": 256,
+     "where": "gentle"
+    }
+   ],
+   "notes": "Reads as predicted rather than tested. Expected total: not recorded. Pour finish times may be coach's estimates. Source: https://pullandpourcoffee.com/12-days-of-coffee-christmas-set/brew-guides/",
+   "source": "pullandpourcoffee.com"
+  },
+  {
+   "key": "kalita/sumo-full-drain",
+   "name": "Kalita: SUMO full-drain pours (2026)",
+   "dripper": "kalita",
+   "plan": "0:12=60,0:57=120,1:42=180,2:29=250",
+   "doseG": 15,
+   "waterC": 94,
+   "grind": "medium-coarse",
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:12",
+     "toG": 60
+    },
+    {
+     "start": "0:45",
+     "end": "0:57",
+     "toG": 120
+    },
+    {
+     "start": "1:30",
+     "end": "1:42",
+     "toG": 180
+    },
+    {
+     "start": "2:15",
+     "end": "2:29",
+     "toG": 250
+    }
+   ],
+   "notes": "Let it drain fully between pours. Another roaster advises the opposite, so treat it as an experiment. Expected total: not published. Pour finish times may be coach's estimates. Source: https://thecoffeevine.com/blog/january-2026-brew-guide-recipes-from-our-lovely-roasters/",
+   "source": "thecoffeevine.com"
+  },
+  {
+   "key": "kalita/wallgren-slow-pour",
+   "name": "Kalita 155: Wallgren one slow pour (2016)",
+   "dripper": "kalita",
+   "plan": "0:10=30,1:45=250",
+   "doseG": 15,
+   "waterC": 96,
+   "grind": "medium-fine, sifted 17-18 g to 15 g",
+   "cues": [
+    {
+     "at": "2:35",
+     "say": "Remove the dripper"
+    }
+   ],
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:10",
+     "toG": 30,
+     "where": "spiral"
+    },
+    {
+     "start": "0:30",
+     "end": "1:45",
+     "toG": 250,
+     "where": "one slow continuous spiral, about 3 g/s"
+    }
+   ],
+   "notes": "Hard: about half your steadiest pour rate. Expected total: 2:35. Pour finish times may be coach's estimates. Source: https://baristamagazine.com/brewing-experiments-mikaela-wallgrens-2016-world-brewers-cup-championship-recipe",
+   "source": "baristamagazine.com"
+  },
+  {
+   "key": "origami/wbrc2023-carlos-medina",
+   "name": "WBrC 2023 champion: Carlos Medina (5 × 50 g)",
+   "dripper": "origami",
+   "plan": "0:10=50,0:40=100,1:10=150,1:40=200,2:10=250",
+   "doseG": 15.5,
+   "waterC": 91,
+   "grind": "medium-fine (not published)",
+   "pourRateGs": 5,
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "Pour fifty, circles out and in"
+    },
+    {
+     "at": "0:30",
+     "say": "Second pour, to one hundred"
+    },
+    {
+     "at": "1:00",
+     "say": "Third, to one fifty"
+    },
+    {
+     "at": "1:30",
+     "say": "Fourth, to two hundred"
+    },
+    {
+     "at": "2:00",
+     "say": "Last pour, to two fifty"
+    }
+   ],
+   "notes": "Origami Air S, conical paper. 15.5 g : 250 g (1:16), 91 °C, soft water (65 ppm, equal calcium and magnesium). Five equal 50 g pours, circular, spiralling out and back in, with 30 s between pours; total 2:40. The source gives no pour times: this plan starts a pour every 30 s, which ends drawdown near 2:40. Grind not published: start medium-fine and adjust to hit 2:40. Competition coffee: natural Sidra, Granja La Esperanza. Tip from the source: he stirred the finished coffee to integrate it. For 20 g, use 5 × 65 g (322 g).",
+   "source": "WBrC 2023 champion Carlos Medina, via Slow Pour Supply"
+  },
+  {
+   "key": "other/wbrc2025-george-peng",
+   "name": "WBrC 2025 champion: George Peng (96 → 80 °C)",
+   "dripper": "other",
+   "plan": "0:06=30,0:40=120,1:35=210",
+   "doseG": 15,
+   "waterC": 96,
+   "grind": "medium-fine",
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "Bloom, thirty grams, hot kettle"
+    },
+    {
+     "at": "0:30",
+     "say": "Circle pour to one twenty"
+    },
+    {
+     "at": "1:00",
+     "say": "Get the cool kettle and the Melodrip"
+    },
+    {
+     "at": "1:10",
+     "say": "Cool water through the Melodrip, to two ten"
+    }
+   ],
+   "notes": "Temperature-controlled. Solo dripper, 15 g : 210 g (1:14). Two kettles: 96 °C and 80 °C. Bloom 30 g at 96 °C in 6 s (three gentle circles). At 0:30, circle-pour 90 g at 96 °C in 10 s (to 120 g). Wait 30 s, then at 1:10 pour the last 90 g at 80 °C through a Melodrip (to 210 g; the source gives no duration, so this plan allows about 25 s). Total about 2:15. Let it cool to 65 °C in the server and drink near 50 °C. Works in a V60 with a Melodrip if you have no Solo. Another source (BeanBook) gives different timings. For 20 g: 40 / 160 / 280 g.",
+   "source": "WBrC 2025 champion George Peng, via Honest Coffee Guide"
+  },
+  {
+   "key": "switch/boen-closed-open-closed",
+   "name": "Switch: Boen closed-open-closed (2021)",
+   "dripper": "switch",
+   "plan": "0:12=50,1:00=150,1:48=240",
+   "doseG": 16.5,
+   "waterC": 96,
+   "grind": "medium-fine; K-Ultra ~7.5 (est.)",
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "Valve closed, bloom to fifty"
+    },
+    {
+     "at": "0:38",
+     "say": "Open the valve"
+    },
+    {
+     "at": "1:28",
+     "say": "Close the valve"
+    },
+    {
+     "at": "2:10",
+     "say": "Open the valve"
+    }
+   ],
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:12",
+     "toG": 50,
+     "where": "valve CLOSED"
+    },
+    {
+     "start": "0:40",
+     "end": "1:00",
+     "toG": 150,
+     "where": "valve OPEN, centre"
+    },
+    {
+     "start": "1:30",
+     "end": "1:48",
+     "toG": 240,
+     "where": "valve CLOSED, circles"
+    }
+   ],
+   "notes": "Hotter than your usual. If it tastes drying, drop to 93 C first. Expected total: 3:00-3:15. Pour finish times may be coach's estimates. Source: https://www.hario-europe.com/blogs/hario-community/ole-kristian-boens-switch-recipe",
+   "source": "hario-europe.com"
+  },
+  {
+   "key": "switch/full-immersion",
+   "name": "Switch: full immersion",
+   "dripper": "switch",
+   "plan": "0:30=240",
+   "doseG": 15,
+   "waterC": 94,
+   "grind": "a little coarser than V60",
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "Valve closed, pour it all"
+    },
+    {
+     "at": "2:00",
+     "say": "Swirl, then open the valve"
+    }
+   ],
+   "notes": "Valve CLOSED. Pour all the water in ~30 s, every ground wet. Steep to 2:00, gentle swirl, then OPEN the valve. Drawdown ~0:45–1:15. A good baseline against the V60 with the same coffee.",
+   "source": "PouroverCoach knowledge base"
+  },
+  {
+   "key": "switch/hope-concentrate-bypass",
+   "name": "Switch: Hope concentrate + bypass (2024)",
+   "dripper": "switch",
+   "plan": "0:30=200",
+   "doseG": 25,
+   "waterC": 90,
+   "grind": "medium-coarse; K-Ultra ~7.8-8.2 (est.)",
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "Valve closed, pour to two hundred"
+    },
+    {
+     "at": "1:45",
+     "say": "Gentle swirl"
+    },
+    {
+     "at": "2:00",
+     "say": "Open the valve"
+    },
+    {
+     "at": "3:00",
+     "say": "When drained, add one hundred grams of kettle water to the server and stir"
+    }
+   ],
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:30",
+     "toG": 200,
+     "where": "valve CLOSED, steady circles"
+    }
+   ],
+   "notes": "Uses 25 g. Never put all 300 g in the dripper. Can be sour with very dense beans. Expected total: drain time not published. Pour finish times may be coach's estimates. Source: https://www.londoncoffeefestival.com/journal-1/brewing-perfection-ryohji-hope-coffee-masters-recipe",
+   "source": "londoncoffeefestival.com"
+  },
+  {
+   "key": "switch/hybrid",
+   "name": "Switch: hybrid (percolation, then immersion)",
+   "dripper": "switch",
+   "plan": "0:10=50,1:00=150,1:30=300",
+   "doseG": 20,
+   "waterC": 96,
+   "grind": "medium",
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "Valve open, bloom"
+    },
+    {
+     "at": "0:45",
+     "say": "Hot pour to one fifty"
+    },
+    {
+     "at": "1:00",
+     "say": "Close the valve, cooler water to three hundred"
+    },
+    {
+     "at": "2:30",
+     "say": "Open the valve"
+    }
+   ],
+   "notes": "Valve OPEN: bloom and 1–2 very hot pours (clarity, acidity). Then CLOSE the valve and add the rest a few degrees cooler (sweetness, body). Steep ~1 min, then open.",
+   "source": "PouroverCoach knowledge base"
+  },
+  {
+   "key": "switch/kasuya-devils-recipe",
+   "name": "Switch: Devil's Recipe (Tetsu Kasuya)",
+   "dripper": "switch",
+   "plan": "0:12=60,0:42=120,1:40=280",
+   "doseG": 20,
+   "waterC": 93,
+   "grind": "medium-fine; K-Ultra ~7.2 (est.)",
+   "cues": [
+    {
+     "at": "0:43",
+     "say": "Cool the kettle"
+    },
+    {
+     "at": "1:13",
+     "say": "Close the valve"
+    },
+    {
+     "at": "1:45",
+     "say": "Open the valve"
+    }
+   ],
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:12",
+     "toG": 60,
+     "where": "valve OPEN, 93 C"
+    },
+    {
+     "start": "0:30",
+     "end": "0:42",
+     "toG": 120,
+     "where": "valve OPEN, 93 C"
+    },
+    {
+     "start": "1:15",
+     "end": "1:40",
+     "toG": 280,
+     "where": "valve CLOSED, 75 C (most write-ups say 70)"
+    }
+   ],
+   "notes": "Add about 70 g room-temperature water per 200 g left in the kettle to reach 75 C, or about 95 g for 70 C. Expected total: 3:00. Pour finish times may be coach's estimates. Source: https://baristai.net/recipes/shops/9",
+   "source": "baristai.net"
+  },
+  {
+   "key": "switch/kasuya-new-hybrid",
+   "name": "Switch: Kasuya New Hybrid (2025)",
+   "dripper": "switch",
+   "plan": "0:10=40,0:56=120,1:46=200,2:30=300",
+   "doseG": 20,
+   "waterC": 90,
+   "grind": "medium-coarse; K-Ultra ~7.6 (est.)",
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "Valve closed, bloom to forty"
+    },
+    {
+     "at": "0:38",
+     "say": "Open the valve"
+    },
+    {
+     "at": "1:47",
+     "say": "Cool the kettle to seventy"
+    },
+    {
+     "at": "2:08",
+     "say": "Close the valve"
+    },
+    {
+     "at": "2:45",
+     "say": "Open the valve"
+    }
+   ],
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:10",
+     "toG": 40,
+     "where": "valve CLOSED"
+    },
+    {
+     "start": "0:40",
+     "end": "0:56",
+     "toG": 120,
+     "where": "valve OPEN"
+    },
+    {
+     "start": "1:30",
+     "end": "1:46",
+     "toG": 200,
+     "where": "valve OPEN"
+    },
+    {
+     "start": "2:10",
+     "end": "2:30",
+     "toG": 300,
+     "where": "valve CLOSED, 70 C water"
+    }
+   ],
+   "notes": "Numbers come from transcriptions, not his video. Let the bed mostly drain before closing at 2:08. Expected total: 3:30. Pour finish times may be coach's estimates. Source: https://baristai.net/recipes/shops/philocoffea-switch-20g",
+   "source": "baristai.net"
+  },
+  {
+   "key": "switch/thoughtful-long-steep",
+   "name": "Switch: Thoughtful Coffee long steep, scaled (2024)",
+   "dripper": "switch",
+   "plan": "0:12=50,1:10=250",
+   "doseG": 15,
+   "waterC": 93,
+   "grind": "K-Ultra ~7.6 (est.)",
+   "cues": [
+    {
+     "at": "0:38",
+     "say": "Close the valve"
+    },
+    {
+     "at": "3:40",
+     "say": "Open the valve"
+    }
+   ],
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:12",
+     "toG": 50,
+     "where": "valve OPEN"
+    },
+    {
+     "start": "0:40",
+     "end": "1:10",
+     "toG": 250,
+     "where": "valve CLOSED"
+    }
+   ],
+   "notes": "Scaled by the coach from 18 g : 300 g so it fits the 02. Steep 2-3 min for high-ferment, 3 min for co-ferment. Expected total: not published. Pour finish times may be coach's estimates. Source: https://thoughtfulcoffeenyc.substack.com/p/roast-34-v5-brewing-guide",
+   "source": "thoughtfulcoffeenyc.substack.com"
+  },
+  {
+   "key": "switch/v60-safety-valve",
+   "name": "Switch: V60 with a safety valve",
+   "dripper": "switch",
+   "plan": "0:45=45,1:15=120,1:45=180,2:15=230,3:30=300",
+   "doseG": 20,
+   "waterC": 93,
+   "grind": "7.3",
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "Valve closed, bloom"
+    },
+    {
+     "at": "0:45",
+     "say": "Open the valve, centre pour"
+    }
+   ],
+   "notes": "Your normal V60 recipe, but close the valve for the bloom only (45 s), then open and pour as usual. Shows how much an even bloom matters.",
+   "source": "PouroverCoach knowledge base"
+  },
+  {
+   "key": "switch/wbrc2026-nas-jaafar",
+   "name": "Switch: Nas Jaafar two-pour, WBrC 2026 (adapted)",
+   "dripper": "switch",
+   "plan": "0:17=100,1:17=200",
+   "doseG": 15,
+   "waterC": 92,
+   "grind": "about 700 microns; K-Ultra ~7.6 (est.)",
+   "grindKU": "7.6",
+   "pourRateGs": 6,
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "Valve open, pour to one hundred"
+    },
+    {
+     "at": "0:58",
+     "say": "Close the valve"
+    },
+    {
+     "at": "1:00",
+     "say": "Pour to two hundred"
+    },
+    {
+     "at": "2:00",
+     "say": "Open the valve"
+    }
+   ],
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:17",
+     "toG": 100,
+     "rateGs": 6,
+     "where": "circles"
+    },
+    {
+     "start": "1:00",
+     "end": "1:17",
+     "toG": 200,
+     "rateGs": 6,
+     "where": "circles"
+    }
+   ],
+   "notes": "Pour through with the valve open, then steep with it closed. For light naturals; not for darker roasts. Numbers come from a Chinese article built on viewers' notes, not an official recipe. How long each pour takes and the K-Ultra number are our estimates. He used a wide, shallow UFO V3 dripper on a Switch base, so a Switch 02 may drain later than his 2:10.",
+   "source": "SMZDM, 2026-08-27 (viewers' notes)"
+  },
+  {
+   "key": "switch/wibawa-double-immersion",
+   "name": "Switch: Wibawa double immersion (2024)",
+   "dripper": "switch",
+   "plan": "0:20=100,1:10=220",
+   "doseG": 15,
+   "waterC": 86,
+   "grind": "medium",
+   "cues": [
+    {
+     "at": "0:40",
+     "say": "Open the valve to drain"
+    },
+    {
+     "at": "0:48",
+     "say": "Close the valve"
+    },
+    {
+     "at": "1:55",
+     "say": "Open the valve"
+    }
+   ],
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:20",
+     "toG": 100,
+     "where": "valve CLOSED, 86 C"
+    },
+    {
+     "start": "0:50",
+     "end": "1:10",
+     "toG": 220,
+     "where": "valve CLOSED, 92 C"
+    }
+   ],
+   "notes": "He resets the timer at the second steep; these are the coach's continuous times. The bean match is weakly supported. Expected total: about 2:54 (one source). Pour finish times may be coach's estimates. Source: https://www.hario-europe.com/blogs/hario-community/interview-with-ryan-wibawa-switch-recipe",
+   "source": "hario-europe.com"
+  },
+  {
+   "key": "v60/classic-pulse",
+   "name": "Classic pulse pour",
+   "dripper": "v60",
+   "plan": "0:10=45,0:50=150,1:20=250",
+   "doseG": 15,
+   "waterC": 93,
+   "grind": "medium-fine",
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "Bloom forty five, swirl"
+    },
+    {
+     "at": "0:40",
+     "say": "Pour to one fifty"
+    },
+    {
+     "at": "1:10",
+     "say": "Pour to two fifty, then swirl"
+    }
+   ],
+   "notes": "Bloom 45 g and swirl gently. 0:40 pour to 150 g, 1:10 pour to 250 g, gentle swirl. Drawdown done by 2:45–3:15. Teaches bloom, pour structure and dialling in.",
+   "source": "PouroverCoach knowledge base"
+  },
+  {
+   "key": "v60/coffeeshop-dark-roast",
+   "name": "V60: THE COFFEESHOP dark roast (2024)",
+   "dripper": "v60",
+   "plan": "0:12=60,0:56=140,1:23=230,1:44=300",
+   "doseG": 20,
+   "waterC": 86,
+   "grind": "medium-fine",
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:12",
+     "toG": 60
+    },
+    {
+     "start": "0:40",
+     "end": "0:56",
+     "toG": 140
+    },
+    {
+     "start": "1:05",
+     "end": "1:23",
+     "toG": 230
+    },
+    {
+     "start": "1:30",
+     "end": "1:44",
+     "toG": 300
+    }
+   ],
+   "notes": "Written for Cafec Abaca paper; Hario paper may drain differently. Expected total: about 2:40. Pour finish times may be coach's estimates. Source: https://www.thecoffeeshop.jp/magazine/brewguide/howtobrew-darkroastedcoffee/",
+   "source": "thecoffeeshop.jp"
+  },
+  {
+   "key": "v60/hoffmann-style",
+   "name": "Hoffmann-style V60",
+   "dripper": "v60",
+   "plan": "0:10=45,1:15=150,1:45=250",
+   "doseG": 15,
+   "waterC": 98,
+   "grind": "medium-fine",
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "Bloom and swirl"
+    },
+    {
+     "at": "0:45",
+     "say": "Pour to one fifty by one fifteen"
+    },
+    {
+     "at": "1:15",
+     "say": "Gently to two fifty"
+    },
+    {
+     "at": "1:45",
+     "say": "Small stir, then swirl"
+    }
+   ],
+   "notes": "Water just off the boil. Bloom 2–3x the dose and swirl so everything is wet; wait to 0:45. To 60 % (150 g) by 1:15, the rest more gently by 1:45. Small stir, then a final swirl for a flat bed. Target 3:00–3:30.",
+   "source": "PouroverCoach knowledge base"
+  },
+  {
+   "key": "v60/kasuya-4-6",
+   "name": "4:6 method (Tetsu Kasuya)",
+   "dripper": "v60",
+   "plan": "0:10=60,0:55=120,1:40=180,2:25=240,3:10=300",
+   "doseG": 20,
+   "waterC": 92,
+   "grind": "coarse",
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "First pour, sixty"
+    },
+    {
+     "at": "0:45",
+     "say": "Second pour, to one twenty"
+    },
+    {
+     "at": "1:30",
+     "say": "Third, to one eighty"
+    },
+    {
+     "at": "2:15",
+     "say": "Fourth, to two forty"
+    },
+    {
+     "at": "3:00",
+     "say": "Last, to three hundred"
+    }
+   ],
+   "notes": "Five 60 g pours about 45 s apart. The first 40 % (two pours) sets sweetness vs acidity: smaller first pour = sweeter. The last 60 % sets strength: more pours = stronger.",
+   "source": "PouroverCoach knowledge base"
+  },
+  {
+   "key": "v60/nagasaki-7-pour",
+   "name": "V60: Nagasaki 7-pour (2026)",
+   "dripper": "v60",
+   "plan": "0:08=30,0:28=60,0:48=90,1:08=120,1:28=150,1:48=180,2:08=210",
+   "doseG": 17.5,
+   "waterC": 90,
+   "grind": "coarse (1200 um on her grinder)",
+   "cues": [
+    {
+     "at": "1:09",
+     "say": "Switch to the seventy five degree water"
+    }
+   ],
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:08",
+     "toG": 30,
+     "where": "90 C"
+    },
+    {
+     "start": "0:20",
+     "end": "0:28",
+     "toG": 60,
+     "where": "90 C"
+    },
+    {
+     "start": "0:40",
+     "end": "0:48",
+     "toG": 90,
+     "where": "90 C"
+    },
+    {
+     "start": "1:00",
+     "end": "1:08",
+     "toG": 120,
+     "where": "90 C"
+    },
+    {
+     "start": "1:20",
+     "end": "1:28",
+     "toG": 150,
+     "where": "75 C"
+    },
+    {
+     "start": "1:40",
+     "end": "1:48",
+     "toG": 180,
+     "where": "75 C"
+    },
+    {
+     "start": "2:00",
+     "end": "2:08",
+     "toG": 210,
+     "where": "75 C"
+    }
+   ],
+   "notes": "Have 75 C water ready in a second vessel. She used a resin 01-paper V60, so preheat your ceramic well. Expected total: about 2:40 (one source only). Pour finish times may be coach's estimates. Source: https://coffee-gear-radar.com/jbrc-2026-manami-nagasaki-seven-pour-recipe/",
+   "source": "coffee-gear-radar.com"
+  },
+  {
+   "key": "v60/peng-no-difference",
+   "name": "V60: Peng no-difference three-pour (2022)",
+   "dripper": "v60",
+   "plan": "0:10=38,0:40=120,1:10=195",
+   "doseG": 15,
+   "waterC": 93,
+   "grind": "K-Ultra 7.0 (est.)",
+   "grindKU": "7.0",
+   "pourRateGs": 7.5,
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "Bloom, pour to thirty eight"
+    },
+    {
+     "at": "0:30",
+     "say": "Pour to one hundred and twenty, lively circles"
+    },
+    {
+     "at": "1:00",
+     "say": "Pour to one hundred and ninety five"
+    }
+   ],
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:10",
+     "toG": 38,
+     "rateGs": 3.8,
+     "where": "wet all the coffee"
+    },
+    {
+     "start": "0:30",
+     "end": "0:40",
+     "toG": 120,
+     "rateGs": 8.2,
+     "where": "lively circles, off the paper"
+    },
+    {
+     "start": "1:00",
+     "end": "1:10",
+     "toG": 195,
+     "rateGs": 7.5,
+     "where": "calmer circles, off the paper"
+    }
+   ],
+   "notes": "Three quick pours of 10 seconds. The source gives multiples of the dose (2.5x, 5.5x, then x) and the times. The 15 g dose, the 5x last pour, 93 C and the grind are our estimates. Too weak: make the last pour 60 g (180 g total). Too strong: 90 g (210 g). Pour 2 is about 8 g/s, faster than usual: stay off the paper. Any well-designed dripper works, says Peng. The source finishes around 1:30.",
+   "source": "George Peng interview, Coffee Salon, 2023-01-10"
+  },
+  {
+   "key": "v60/rao-two-pour-spins",
+   "name": "V60: Rao hot two-pour with spins (2022)",
+   "dripper": "v60",
+   "plan": "0:10=60,1:18=200,2:26=330",
+   "doseG": 20,
+   "waterC": 97,
+   "grind": "not published",
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:10",
+     "toG": 60,
+     "where": "then spin firmly"
+    },
+    {
+     "start": "0:50",
+     "end": "1:18",
+     "toG": 200,
+     "where": "then a very gentle spin"
+    },
+    {
+     "start": "2:00",
+     "end": "2:26",
+     "toG": 330,
+     "where": "when about 70 % drained, then a gentle spin"
+    }
+   ],
+   "notes": "Judge pour 3 by water level, not the clock. Ceramic gets hot: hold it with a cloth. Avoid on fermented or dark coffee. Expected total: 4:00-4:30. Pour finish times may be coach's estimates. Source: https://www.hario.co.uk/blogs/hario-ambassadors/hario-v60-recipe-interview-with-hario-ambassador-scott-rao",
+   "source": "hario.co.uk"
+  },
+  {
+   "key": "v60/three-ridings-low-extraction",
+   "name": "V60: Three Ridings low extraction (2026)",
+   "dripper": "v60",
+   "plan": "0:10=50,1:05=150,1:50=250",
+   "doseG": 15,
+   "waterC": 96,
+   "grind": "medium-coarse (Comandante 27 clicks)",
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:10",
+     "toG": 50,
+     "where": "then swirl"
+    },
+    {
+     "start": "0:45",
+     "end": "1:05",
+     "toG": 150
+    },
+    {
+     "start": "1:30",
+     "end": "1:50",
+     "toG": 250
+    }
+   ],
+   "notes": "If it runs past 2:30, grind coarser. Expected total: 2:30. Pour finish times may be coach's estimates. Source: https://threeridingscoffee.co.uk/blogs/news/brewing-co-fermented-anaerobic-coffees",
+   "source": "threeridingscoffee.co.uk"
+  },
+  {
+   "key": "v60/wbrc2016-kasuya-4-6",
+   "name": "WBrC 2016 champion: Tetsu Kasuya 4:6 (50/70 + 3 × 60)",
+   "dripper": "v60",
+   "plan": "0:10=50,0:55=120,1:40=180,2:25=240,3:10=300",
+   "doseG": 20,
+   "waterC": 92,
+   "grind": "coarse",
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "First pour, fifty"
+    },
+    {
+     "at": "0:45",
+     "say": "To one twenty"
+    },
+    {
+     "at": "1:30",
+     "say": "To one eighty"
+    },
+    {
+     "at": "2:15",
+     "say": "To two forty"
+    },
+    {
+     "at": "3:00",
+     "say": "Last, to three hundred"
+    }
+   ],
+   "notes": "His competition split: 20 g coarse : 300 g at 92 °C (1:15). The first 40 % is 50 g then 70 g (a smaller first pour gives a sweeter cup), followed by three 60 g pours. Pour again only when the bed has drained. The plan's 45 s spacing is a common guide, not his exact timing. Competition coffee: a natural Panama from Ninety Plus. He also used very soft water.",
+   "source": "WBrC 2016 champion Tetsu Kasuya, via Ovalware"
+  },
+  {
+   "key": "v60/wbrc2017-chad-wang",
+   "name": "WBrC 2017 champion: Chad Wang (bloom + one pour)",
+   "dripper": "v60",
+   "plan": "0:10=30,0:30=30,1:13=250",
+   "doseG": 15,
+   "waterC": 93,
+   "grind": "very fine (sifted, mostly 400 µm)",
+   "pourRateGs": 5,
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "Spiral bloom, thirty grams"
+    },
+    {
+     "at": "0:30",
+     "say": "Centre pour, steady, to two fifty"
+    }
+   ],
+   "notes": "Ceramic V60, rinsed white paper. 15 g : 250 g, 93 °C. Spiral-pour 30 g to bloom. At 0:30, one steady centre pour up to 250 g in 40–45 s. Drawdown should finish at 2:00–2:15. A very fine grind, sifted to remove fines and boulders if you can. This is Barista Magazine's re-creation of his winning recipe. For 20 g: 40 g bloom, then to 333 g.",
+   "source": "WBrC 2017 champion Chad Wang, via Barista Magazine"
+  }
+ ]
+}

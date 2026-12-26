@@ -1,7 +1,7 @@
 // The new app (?ui=new): Brew, Library, Journal and Learn. It draws the screens and nothing else: the scale, the recording,
 // the stored brews and the coach are app.js, reached through E. The pouring screen is brewscreen.js, laid over this.
 import { timelineOf, kettlePlan, tightGaps, mm, stepText } from "./steps.js";
-import { suggest, coachedRecipe, recipeOf, atDose, withVariable, editorRows, rowsToRecipe, waterOf, ratio, num, good, beanKind, guidePlan } from "./plan.js";
+import { suggest, coachedRecipe, recipeOf, atDose, withVariable, editorRows, rowsToRecipe, waterOf, ratio, num, good, beanKind, feedNews } from "./plan.js";
 import { SENSORY, VARIABLES, parseValues, experimentRows, nextValue, resummarise } from "./brewlog.js";
 import { TASTING_STEPS, FLAVOUR_GROUPS, TRAINING } from "./tasting.js";
 import { COFFEE_FIELDS, daysOffRoast, restNote, coffeeTitle, coffeeStats } from "./coffees.js";
@@ -29,7 +29,7 @@ const DR = { v60: "V60", switch: "Switch", kalita: "Kalita" }, dName = (k) => DR
 const UI_KEY = "pourover-coach-ui";
 const PLAN = ["coffeeId", "dripper", "recipeId", "from", "doseUser", "keep", "grind", "waterC"];
 const S = { coffeeId: null, dripper: "v60", recipeId: null, from: null, doseUser: null, keep: false, grind: null, waterC: null, // the next brew
-  guest: null, own: null, kalita: "", usualDose: 20, dripperG: {}, before: null }; // before: the original page's settings, put back after a brew
+  guest: null, own: null, kalita: "", usualDose: 20, dripperG: {}, before: null, feedDone: [] }; // before: the original page's settings, put back after a brew
 const M = { filter: { d: "all", q: "", fit: false }, jf: "all", rate: 5, wait: null, timerOnly: false, ed: null, adj: null, og: null, more: false, goId: undefined, bean: null, imp: null, waitUntil: 0 }; // only until a reload
 const saveS = () => E.store.set(UI_KEY, JSON.stringify(S));
 
@@ -54,6 +54,18 @@ const grindOfBrew = (b) => (b ? E.grindValue(b.taste?.grind || b.setup?.grind ||
 const waterOfBrew = (b) => b.taste?.waterC || b.setup?.waterC || null;
 const cName = (b) => b.guest ? b.guest.coffee || "Guest brew" : coffee(b.coffeeId)?.name || b.taste?.coffee || b.name || "No coffee noted";
 const dryS = (b) => b.dryAt ?? (b.summary?.totalTime ? b.summary.totalTime.split(":").reduce((a, x) => a * 60 + +x, 0) : null);
+
+// ------------------------------------------------------------------ new recipes, published with the app
+let feed = [];
+const news = () => { const n = feedNews(feed, recipes(), S.feedDone); if (n.have.length) { S.feedDone = [...S.feedDone, ...n.have]; saveS(); } return n.fresh; };
+async function loadFeed() {
+  try {
+    const res = await fetch("recipes.json", { cache: "no-cache" }); if (!res.ok) return;
+    feed = (await res.json()).recipes.flatMap((r) => { try { return [{ ...normalizeRecipe({ ...r, id: null }), key: String(r.key || "") }]; } catch { return []; } });
+    if (["brew", "library", "newrecipes"].includes(route()[0]) && !sheetName && !E.screen.open && document.activeElement?.tagName !== "INPUT" && news().length) render(true);
+  } catch { /* offline: next time */ }
+}
+const newsLine = (n) => `${n} new recipe${n > 1 ? "s" : ""}`;
 
 // ------------------------------------------------------------------ the next brew
 const clearAdj = () => Object.assign(S, { grind: null, waterC: null, doseUser: null, keep: false });
@@ -139,7 +151,7 @@ const hooks = {
 const route = () => { const h = location.hash; return (h.startsWith("#/") ? h.slice(2) : "brew").split("/").map((x) => { try { return decodeURIComponent(x); } catch { return x; } }); };
 const go = (r, replace) => { closeSheet(); const h = "#/" + r; if (location.hash === h) return render(); replace ? location.replace(h) : (location.hash = h); };
 const TABS = [["brew", "Brew", "brew"], ["library", "Library", "lib"], ["journal", "Journal", "jour"], ["learn", "Learn", "learn"]];
-const TAB_OF = { brew: "brew", library: "library", coffee: "library", coffeeedit: "library", recipe: "library", recipeedit: "library", import: "library", journal: "journal", brewed: "journal", experiment: "journal", learn: "learn", practice: "learn", school: "learn", howto: "learn" };
+const TAB_OF = { brew: "brew", library: "library", coffee: "library", coffeeedit: "library", recipe: "library", recipeedit: "library", import: "library", newrecipes: "library", journal: "journal", brewed: "journal", experiment: "journal", learn: "learn", practice: "learn", school: "learn", howto: "learn" };
 const top_ = (h, back, extra = "") => `<div class="top">${back ? `<a class="icon back" href="#/${back}" ${/^(setup|guided)/.test(back) ? "data-replace" : ""} aria-label="Back">${I(IC.back)}</a>` : ""}<h1 tabindex="-1">${h}</h1>${extra}</div>`;
 const li = (href, b, s, r = "", pre = "") => `<a class="li" style="color:inherit;text-decoration:none" href="#/${href}">${pre}<span class="g"><b>${b}</b>${s ? `<span class="s">${s}</span>` : ""}</span>${r ? `<span class="r">${r}</span>` : ""}${I(IC.go, 20)}</a>`;
 const act = (a, b, s, r = "") => `<button class="li" data-act="${e(a)}"><span class="g"><b>${b}</b>${s ? `<span class="s">${s}</span>` : ""}</span>${r}</button>`;
@@ -207,6 +219,7 @@ const SCREENS = {
     ${!hasBt() && !linked() ? `<div class="note" style="margin-bottom:12px"><span><b>This browser can't reach the scale.</b> You can still brew with the timer and any scale. For the full guide on iPhone, open this page in Bluefy. Your recipes and brews live in the browser you saved them in.</span><button class="btn" data-act="copyurl">Copy link for Bluefy</button></div>` : ""}
     ${S.guest ? `<div class="note" style="margin-bottom:12px"><span><b style="font-size:1.25rem">Guest brew</b><br>${e(S.guest.coffee ? S.guest.coffee + ". " : "")}Not counted in your results or your coach's next change.</span><button class="btn" data-act="endguest">End guest brew</button></div>` : ""}
     ${unr ? `<div class="note" style="margin-bottom:12px"><span><b>Not rated yet:</b> ${e(cName(unr))}, ${new Date(unr.date).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</span>${lnk(`brewed/${enc(idOf(unr))}/taste`, "Rate it")}</div>` : ""}
+    ${!S.guest && !unr && !on && news().length ? `<div class="list" style="margin-bottom:12px">${li("newrecipes", newsLine(news().length), "Have a look and add the ones you like")}</div>` : ""}
     <button class="pick" data-act="sheet|coffee">${bag(S.guest ? { name: S.guest.coffee || "Guest" } : c)}<span class="g"><b>${e(S.guest ? S.guest.coffee || "Their coffee" : c?.name || (coffees().length ? "Choose your coffee" : "Add your coffee"))}</b><span class="muted small">${e(S.guest ? "Guest brew" : c ? beanSub(c) : "So the app can suggest a recipe and remember what worked")}</span></span><span class="link" style="text-align:right">Change<br>or guest</span></button>
     <div class="seg" role="group" aria-label="Dripper" style="margin:10px 0 14px">${Object.entries({ ...DR, ...(DR[S.dripper] ? {} : { [S.dripper]: dName(S.dripper) }) }).map(([d, n]) => `<button data-act="dripper|${d}" aria-pressed="${S.dripper === d}">${n}</button>`).join("")}</div>
     <section class="card stack" aria-label="Recipe"><div>${head ? `<p class="small muted">${head}</p>` : ""}<h2>${e(r.name)}</h2></div>${body}
@@ -288,6 +301,7 @@ const SCREENS = {
       <div class="chips" role="group" aria-label="Add a step">${[["pour", "Pour"], ...(f.dripper === "switch" ? [["valve", "Valve"]] : []), ["water", "Temperature"], ["swirl", "Swirl"]].map(([k, n]) => `<button type="button" class="chip" data-act="edadd|${k}">+ ${n}</button>`).join("")}</div>
       <label class="f">Water added to the server after (bypass, g)<input name="bypass" inputmode="decimal" value="${e(D.bypass)}" placeholder="none"></label><label class="f">Notes<textarea name="notes" rows="4" maxlength="1000">${e(f.notes)}</textarea></label><p id="rerr" class="bad" role="alert"></p></form>${cta(`<button class="btn pri big" data-act="saverecipe|${e(id)}">Save recipe</button>`)}`;
   },
+  newrecipes() { const l = news(); return `${top_("New recipes", "library/recipes")}${l.length ? `<div class="stack"><p>Nothing is added until you tap Add. Your own recipes don't change.</p>${l.map((r) => `<div class="card stack"><div><h2>${e(r.name)}</h2><p class="muted">${dName(r.dripper)} · ${e(recipeSub(r))}</p></div>${r.notes ? `<p class="small">${e(first(r.notes))}</p>` : ""}<details><summary>Steps and source</summary><div class="stack">${stepList(r)}${r.notes ? `<p class="small" style="white-space:pre-line">${e(r.notes)}</p>` : ""}${r.source ? `<p class="small muted">From: ${e(r.source)}</p>` : ""}</div></details><div class="rowb"><button class="btn" data-act="newskip|${e(r.key)}">Not for me</button><button class="btn pri" data-act="newadd|${e(r.key)}">Add</button></div></div>`).join("")}${l.length > 1 ? `<button class="btn" data-act="newall">Add all ${l.length}</button>` : ""}</div>` : `<p>Nothing new. New ones appear here and on the Brew screen.</p>`}`; },
   import() {
     const im = M.imp || E.state.imported;
     return `${top_("Add from a link", "library/recipes")}<div class="stack">${im?.error ? `<p class="bad"><b>${e(im.error)}</b></p>` : ""}${im?.rs?.length ? im.rs.map((r) => `<div class="card stack"><div><h2>${e(r.name)}</h2><p class="muted">${dName(r.dripper)} · ${recipeSub(r)}</p></div>${stepList(r)}${r.notes ? `<p class="small">${e(r.notes)}</p>` : ""}</div>`).join("") + `<button class="btn pri big" data-act="addimp|1">${im.rs.length > 1 ? "Add all, use the first" : "Add and use for my next brew"}</button><button class="btn" data-act="addimp|">Just add</button>`
@@ -328,7 +342,7 @@ const SCREENS = {
 };
 const coffeesView = () => { const o = { open: 0, sealed: 1, finished: 2 }, h = H(); return `<div class="list">${[...coffees()].sort((a, b) => (o[a.status] ?? 1) - (o[b.status] ?? 1)).map((c) => { const s = coffeeStats(c, h.filter(good)); return li(`coffee/${enc(c.id)}`, e(c.name || coffeeTitle(c)), `${e(beanSub(c))}<br>${e(c.status || "")}${s.brews ? ` · ${s.brews} brew${s.brews > 1 ? "s" : ""}${s.best ? `, best ${s.best.rating}/10` : ""}` : ""}`, "", bag(c)); }).join("") || `<p class="muted" style="padding:16px 0">No coffees yet.</p>`}</div><button class="btn pri big" style="margin-top:14px" data-act="photo">Add from bag photos</button>`; };
 function filtered() { const f = M.filter, q = f.q.toLowerCase(), k = beanKind(coffee()); return recipes().filter((r) => (f.d === "all" || r.dripper === f.d) && (!q || `${r.name} ${r.notes} ${r.source}`.toLowerCase().includes(q)) && (!f.fit || !k || new RegExp(k.replace("anaerobic", "anaerobic|ferment"), "i").test(`${r.name} ${r.notes}`))); }
-const recipesView = () => { const k = beanKind(coffee()); return `<div class="stack"><input type="search" data-q placeholder="Search recipes" aria-label="Search recipes" value="${e(M.filter.q)}"><div class="chips" role="group" aria-label="Filter">${["all", ...DRIPPERS.map(([d]) => d).filter((d) => recipes().some((r) => r.dripper === d))].map((d) => `<button class="chip" data-act="fd|${d}" aria-pressed="${M.filter.d === d}">${d === "all" ? "All" : e(dName(d))}</button>`).join("")}${k ? `<button class="chip" data-act="ffit" aria-pressed="${M.filter.fit}">For ${k}</button>` : ""}</div><div id="rl">${recipeRows()}</div></div>`; };
+const recipesView = () => { const k = beanKind(coffee()); return `${news().length ? `<div class="list" style="margin-bottom:12px">${li("newrecipes", newsLine(news().length), "Have a look and add the ones you like")}</div>` : ""}<div class="stack"><input type="search" data-q placeholder="Search recipes" aria-label="Search recipes" value="${e(M.filter.q)}"><div class="chips" role="group" aria-label="Filter">${["all", ...DRIPPERS.map(([d]) => d).filter((d) => recipes().some((r) => r.dripper === d))].map((d) => `<button class="chip" data-act="fd|${d}" aria-pressed="${M.filter.d === d}">${d === "all" ? "All" : e(dName(d))}</button>`).join("")}${k ? `<button class="chip" data-act="ffit" aria-pressed="${M.filter.fit}">For ${k}</button>` : ""}</div><div id="rl">${recipeRows()}</div></div>`; };
 const recipeRows = () => { const l = filtered(); return l.length ? `<div class="list">${l.map((r) => li(`recipe/${enc(r.id)}`, e(r.name), e(recipeSub(r)))).join("")}</div>` : `<p class="muted">${recipes().length ? "Nothing matches. Clear the search or pick All." : "No recipes yet. Add one from a link, or save what the coach suggests."}</p>`; };
 
 // ------------------------------------------------------------------ taste, coach, data
@@ -477,6 +491,7 @@ function keepEd() {
   for (const el of $$("[data-ed]")) { const [i, k] = el.dataset.ed.split("|"); if (D.rows[i]) D.rows[i][k] = el.value; }
   const o = Object.fromEntries(new FormData(f)); D.f = { name: o.name, dripper: o.dripper, doseG: o.doseG, waterC: o.waterC, grind: o.grind, notes: o.notes }; if ("valve" in o) D.valve = o.valve; D.bypass = o.bypass;
 }
+function addNew(rs) { E.addRecipes(rs.map(({ key, ...r }) => r)); if (!rs.every((r) => recipes().some((x) => x.name === r.name && x.dripper === r.dripper))) return toast("This browser couldn't store it: storage is full."); S.feedDone = [...S.feedDone, ...rs.map((r) => r.key)]; saveS(); render(true); toast(rs.length > 1 ? `Added ${rs.length} recipes to your library.` : `Added: ${rs[0]?.name}`); }
 const secs = (s) => { const [m, x] = String(s || "0:00").split(":"); return (+m || 0) * 60 + (+x || 0); };
 const TOG = { tones: () => { E.$("tones").checked = !E.$("tones").checked; E.saveSettings(); }, voice: () => { E.$("speakCues").checked = !E.$("speakCues").checked; E.saveSettings(); }, smoothing: () => { const v = !E.state.live.smoothing; E.$("smoothing").checked = v; E.$("smoothing").onchange({ target: { checked: v } }); E.state.live.smoothing = v; },
   video: () => { const on = !E.$("camOn").checked; E.$("camOn").checked = on; if (route()[0] === "setup" || !on) E.setCamera(on); } };
@@ -516,6 +531,7 @@ const ACT = {
       const sameG = src && f.grind === (src.grind || ""), r = normalizeRecipe({ ...(src || {}), ...body, name: f.name, dripper: f.dripper, doseG: dose, waterC: wc, grind: f.grind, ...(sameG ? {} : { grindKU: "", grindAdjust: 0 }), notes: f.notes, source: src?.source || "Made in the app" }), list = recipes(), i = list.findIndex((x) => x.id === r.id); if (i >= 0) list[i] = r; else list.unshift(r); if (!E.saveRecipes(list)) return err("This browser couldn't store it: storage is full."); M.ed = null; go(`recipe/${enc(r.id)}`, true); toast("Saved. The guide uses exactly these steps."); } catch (x) { err(x.message); } },
   readlink: () => { const m = $("#lnk").value.match(/#recipes?=[\w-]+/); try { const rs = m ? recipesFromHash(m[0]) : []; if (!rs.length) throw new Error("That doesn't look like a recipe link."); M.imp = { rs }; } catch (err) { M.imp = { error: err.message }; } render(); },
   addimp: (use) => { const rs = (M.imp || E.state.imported).rs, n = E.addRecipes(rs), r = recipes().find((x) => x.name === rs[0].name && x.dripper === rs[0].dripper && x.plan === rs[0].plan); M.imp = null; E.state.imported = null; if (use && r) { useR(r); go("brew", true); } else go("library/recipes", true); toast(n ? `Added ${n} to your recipes.` : "Already in your recipes."); },
+  newskip: (k) => { S.feedDone = [...S.feedDone, k]; saveS(); render(true); }, newadd: (k) => addNew(news().filter((r) => r.key === k)), newall: () => addNew(news()),
   xnext: (v) => { E.state.expValue = v; E.saveExperiment(); render(true); }, xdone: () => { E.state.exp.done = true; E.saveExperiment(); render(true); }, xnew: () => ACT.xdel(), xdel: () => { E.state.exp = null; E.state.expValue = null; E.saveExperiment(); closeSheet(); render(); },
   xstart: () => { const f = new FormData($("#xf")), v = parseValues(f.get("vals")), key = f.get("v"); if (v.length < 2) return toast("Enter at least two values, separated by commas."); if (key !== "other" && v.some((x) => !(num(x) > 0))) return toast("Numbers only for this one."); if (S.guest) return toast("End the guest brew first. An experiment needs your own set-up."); const c = coffee(f.get("c")); pick({ coffeeId: c.id, dripper: c.id === S.coffeeId ? S.dripper : lastDripper(c.id) }); const k = current(); E.state.exp = { id: new Date().toISOString(), variable: key, values: v, startedAt: new Date().toISOString(), done: false, coffee: coffeeTitle(c), coffeeId: c.id, dripper: S.dripper, base: { recipeId: k.r.id, dose: k.dose, grind: k.grind, waterC: k.waterC, ...(recipe(k.r.id)?.plan === k.r.plan ? {} : { recipeId: null, recipe: k.r }) } }; E.state.expValue = nextValue(E.state.exp, H()); E.saveExperiment(); render(); },
   rate: (v) => { M.rate = +v; render(true); }, drill: (k) => { E.$("drill").value = k; E.$("drillRate").value = String(M.rate); E.startPractice(); if (E.state.practice) go(`drill/${k}`); }, drillstop: (k) => { E.finishPractice(true); go(`practice/${k}`, true); },
@@ -561,5 +577,5 @@ export function start(engine) {
   if (/^#(recipes?|profile)=/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search);
   wire();
   const first_ = () => { if (E.state.imported) go("import"); render(); };
-  css.onload = css.onerror = first_;
+  css.onload = css.onerror = first_; loadFeed();
 }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { suggest, coachedRecipe, recipeOf, atDose, withVariable, editorRows, rowsToRecipe, beanKind, waterOf, guidePlan } from "../plan.js";
+import { suggest, coachedRecipe, recipeOf, atDose, withVariable, editorRows, rowsToRecipe, beanKind, waterOf, guidePlan, feedNews } from "../plan.js";
 import { normalizeRecipe } from "../recipes.js";
 import { timelineOf } from "../steps.js";
 
@@ -69,4 +69,17 @@ test("editor: mistakes are explained", () => {
   assert.throws(() => rowsToRecipe({ rows: [p("0:10", "0:05", 40)] }, "v60"), /1:30/);
   assert.throws(() => rowsToRecipe({ rows: [p("0:00", "0:10", 40), p("0:30", "0:40", 30)] }, "v60"), /higher/);
   assert.throws(() => rowsToRecipe({ rows: [p("0:00", "0:40", 40), p("0:30", "0:50", 90)] }, "v60"), /overlap/);
+});
+test("published recipes: only the ones you don't have, and never again once handled", () => {
+  const feed = [{ ...SW, key: "a", id: null }, { ...V60, name: "Other name", key: "b" }, { ...V60, name: "New", plan: "0:10=40,1:00=210", key: "c" }];
+  const n = feedNews(feed, [SW, V60]);
+  assert.deepEqual(n.have, ["a", "b"]); assert.deepEqual(n.fresh.map((r) => r.key), ["c"]);
+  assert.deepEqual(feedNews(feed, [], ["a", "b", "c"]).fresh, []);
+});
+test("the published file is one the app can read", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { recipes } = JSON.parse(await readFile(new URL("../recipes.json", import.meta.url), "utf8"));
+  assert.ok(recipes.length > 0);
+  assert.equal(new Set(recipes.map((r) => r.key)).size, recipes.length);
+  for (const r of recipes) { const n = normalizeRecipe(r); assert.equal(n.name, r.name); assert.equal(n.steps?.length || 0, r.steps?.length || 0, r.name); assert.ok(waterOf(n) > 0); }
 });

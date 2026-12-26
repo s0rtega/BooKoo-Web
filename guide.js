@@ -64,8 +64,106 @@ export function cuesFromPlan(plan) {
 
 const round5 = (g) => Math.round(g / 5) * 5;
 
+const UNITS = "one two three four five six seven eight nine".split(" ");
+const TEENS = "ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+const TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+/** A spoken number: "one twenty" → 120, "two hundred ten" → 210, "forty five" → 45, "120" → 120. */
+export function spokenNumber(text) {
+  const w = String(text).toLowerCase().trim().split(/[\s-]+/);
+  if (w.length === 1 && /^\d+$/.test(w[0])) return Number(w[0]);
+  const under100 = (a) => {
+    if (!a.length) return 0;
+    if (a.length === 1 && UNITS.includes(a[0])) return UNITS.indexOf(a[0]) + 1;
+    if (a.length === 1 && TEENS.includes(a[0])) return TEENS.indexOf(a[0]) + 10;
+    if (TENS.includes(a[0]) && a.length <= 2 && (a.length === 1 || UNITS.includes(a[1]))) return (TENS.indexOf(a[0]) + 2) * 10 + (a[1] ? UNITS.indexOf(a[1]) + 1 : 0);
+    return NaN;
+  };
+  const n = under100(w);
+  if (Number.isFinite(n)) return n;
+  if (!UNITS.includes(w[0])) return NaN;
+  return (UNITS.indexOf(w[0]) + 1) * 100 + under100(w.slice(w[1] === "hundred" ? 2 : 1).filter((x) => x !== "and"));
+}
+const WORD = `(?:${[...UNITS, ...TEENS, ...TENS, "hundred"].join("|")})`;
+const SPOKEN = new RegExp(`(\\b(?!${WORD}\\b)[a-z]+\\s+)?\\b(\\d{1,4}|${WORD}(?:[\\s-]+(?:and\\s+)?${WORD})*)\\b(\\s*(?:g\\b|grams?\\b|°|degrees?\\b|c\\b|seconds?\\b|minutes?\\b))?(?!:\\d)`, "gi");
+
 /**
- * A recipe adapted to another dose: plan grams scaled (rounded to 5 g), times kept, cues regenerated.
+ * The recipe's own cues with new weights: "Valve closed, bloom to fifty" → "Valve closed, bloom to 60". Valve, swirl
+ * and kettle instructions stay word for word. Only numbers that are one of the old plan's weights change (map: old → new
+ * grams), or an amount to add ("add one hundred grams", × k). Times ("by one fifty five") and temperatures don't.
+ */
+export function rescaleCues(cues, map, k = 1) {
+  return (cues || []).map((c) => {
+    const say = String(c.say).split(/([,.;]\s*|\s+then\s+)/).map((part) => (/kettle\s+to\b/i.test(part) ? part
+      : part.replace(SPOKEN, (all, before = "", num, unit = "") => {
+        if (/^(by|at|for|after|kettle|pour)\s+$/i.test(before) && !/^pour\s/i.test(before)) return all;
+        if (/°|degree|^\s*c$|second|minute/i.test(unit)) return all;
+        const n = spokenNumber(num);
+        if (/^add\s+$/i.test(before) && /g/i.test(unit)) return `${before}${Math.round(n * k)}${unit}`;
+        return map.has(n) && map.get(n) !== n ? `${before}${map.get(n)}${unit}` : all;
+      }))).join("");
+    return { ...c, say };
+  });
+}
+
+/** Each pour that has no cue of its own (from 5 s before it starts until it ends) gets a plain "Pour to 180". */
+function fillCues(cues, plan) {
+  const at = (c) => parseTime(c.at);
+  const extra = pourSteps(plan).filter((s) => !cues.some((c) => at(c) >= s.startAt - 5 && at(c) <= s.endBy))
+    .map((s) => ({ at: mmss(s.startAt), say: s.i === 0 ? `Bloom, pour to ${Math.round(s.to)}` : `Pour to ${Math.round(s.to)}` }));
+  return [...cues, ...extra].sort((a, b) => at(a) - at(b)).slice(0, 20);
+}
+
+/**
+ * A recipe whose plan text was edited: its pour windows and cues have to follow, because the guide uses those.
+ * Same number of pours: each window keeps its start and takes the new finish time and weight. Otherwise the windows
+ * go (the plan alone guides). Unchanged plan: the recipe comes back as it is.
+ */
+export function withEditedPlan(r, plan) {
+  const norm = (p) => parsePlan(p).map((x) => `${x.t}=${x.g}`).join();
+  if (norm(r.plan) === norm(plan)) return { ...r, plan };
+  const pts = pourSteps(plan), old = pourSteps(r.plan);
+  let steps = null;
+  if (r.steps?.length && r.steps.length === pts.length) {
+    let prevEnd = 0;
+    steps = r.steps.map((s, i) => {
+      const from = parseTime(s.start), end = pts[i].endBy, start = from >= prevEnd && from < end ? from : prevEnd;
+      prevEnd = end;
+      return { ...s, start: mmss(start), end: mmss(end), toG: pts[i].to };
+    });
+  }
+  const { steps: _, ...rest } = r;
+  const map = old.length === pts.length ? new Map(old.map((s, i) => [s.to, pts[i].to])) : new Map();
+  // a different number of pours: old "pour to X" cues would be wrong, the valve, swirl and kettle ones still matter
+  const cues = old.length === pts.length ? rescaleCues(r.cues, map) : (r.cues || []).filter((c) => ACTION_CUE.test(c.say) && !/\bto\b/i.test(c.say));
+  return { ...rest, plan, ...(steps ? { steps } : {}), ...(r.cues?.length ? { cues } : {}) };
+}
+const ACTION_CUE = /valve|switch|swirl|stir|spin|kettle|cool|drain|server/i;
+/** When the last valve move, swirl or stir is due (seconds), or null: until then, lifting the dripper isn't the end. */
+export function lastActionAt(cues) {
+  const ts = (cues || []).filter((c) => /valve|swirl|stir|spin/i.test(c?.say || "") && !/finish|drained/i.test(c.say)).map((c) => parseTime(c.at)).filter(Number.isFinite);
+  return ts.length ? Math.max(...ts) : null;
+}
+
+/**
+ * Taring in the middle of a brew: the scale goes back to 0, but the water already poured is still there.
+ * Tell it about the tap, feed it every reading, and add its offset to the reading.
+ */
+export class TareKeeper {
+  constructor() { this.offset = 0; this.pending = null; }
+  tapped(now, g) { this.pending = { until: now + 3000, peak: g }; }
+  reading(now, g) {
+    const p = this.pending;
+    if (p) {
+      if (Math.abs(g) < 2 && p.peak - g > 1) { this.offset += p.peak; this.pending = null; }
+      else if (now > p.until) this.pending = null;
+      else p.peak = Math.max(p.peak, g);
+    }
+    return g + this.offset;
+  }
+}
+
+/**
+ * A recipe adapted to another dose: plan grams scaled (rounded to 5 g), times kept, cues kept with the new weights.
  * Returns { recipe, warnings }. The original isn't touched.
  */
 export function scaleRecipe(r, dose) {
@@ -73,7 +171,7 @@ export function scaleRecipe(r, dose) {
   if (!(from > 0)) throw new Error("This recipe has no dose to scale from.");
   if (!(to >= 5 && to <= 60)) throw new Error("Pick a dose between 5 and 60 g.");
   const k = to / from;
-  // keep the recipe's waits: from its pour windows, or else its cues (the cues are regenerated below)
+  // keep the recipe's waits: from its pour windows, or else its cues
   const pts = parsePlan(r.steps?.length ? planFromSteps(r.steps) : withHolds(r.plan, r.cues));
   const total = pts.at(-1)?.g || 0;
   const plan = pts.map((p) => `${mmss(p.t)}=${p.g === total ? Math.round(total * k) : round5(p.g * k)}`).join(",");
@@ -93,7 +191,7 @@ export function scaleRecipe(r, dose) {
       doseG: to, plan, pourRateGs: rate,
       // deeper bed → a little coarser; the grinder setting shown for the recipe includes this
       grindAdjust: Math.round(((Number(r.grindAdjust) || 0) + (k > 1.05 ? 0.3 : k < 0.95 ? -0.2 : 0)) * 10) / 10,
-      cues: cuesFromPlan(plan),
+      cues: fillCues(rescaleCues(r.cues, new Map(pts.map((p) => [p.g, p.g === total ? Math.round(total * k) : round5(p.g * k)])), k), plan),
       ...(r.steps?.length ? { steps: r.steps.map((s) => ({ ...s, toG: s.toG === total ? Math.round(total * k) : round5(s.toG * k),
         ...(s.rateGs ? { rateGs: Math.round(s.rateGs * k * 2) / 2 } : {}) })) } : {}),
       notes: [`Adapted from ${from} g to ${to} g (×${k.toFixed(2)}). ${bed}`.trim(), r.notes || ""].filter(Boolean).join("\n").slice(0, 1000),
@@ -127,33 +225,45 @@ export function doseAdvice(measured, target, beanG = 0.15) {
 /**
  * Guided pouring: which step you're on, how much is left, when the next pour starts, and when to sound
  * a tone. Steps advance on weight (held for holdS, so a swirl or a bump doesn't count), not on time.
- *   update(t, g) → { phase: "pour"|"wait"|"done", step, toGo, nextIn, events: ["tick"|"go"|"stop"] }
+ *   update(t, g) → { phase: "pour"|"wait"|"done", step, toGo, nextIn, over, flowing, events: ["tick"|"go"|"stop"] }
+ * over: grams past the last target. flowing: still pouring past it, so the brewer should stop.
  */
 export class PourGuide {
   constructor(plan, { lead = 6, holdS = 0.5, tol = 1.5 } = {}) {
     this.steps = pourSteps(plan); this.lead = lead; this.holdS = holdS; this.tol = tol;
     this.i = 0; this.heldSince = null; this.fired = new Set();
     this.peak = 0; this.lastRiseT = 0; this.restG = null; // where the weight settled after the last pour
+    this.stillG = 0; this.stillT = 0; // since when the weight has been still
   }
   once(key, events, name) { if (!this.fired.has(key)) { this.fired.add(key); events.push(name); } }
   update(t, g) {
     const events = [];
     let step = this.steps[this.i];
     if (g > this.peak + 0.3) { this.peak = g; this.lastRiseT = t; }
+    if (Math.abs(g - this.stillG) > 0.5) { this.stillG = g; this.stillT = t; }
     // done with this step once the weight has held at the target
     if (step && g >= step.to - this.tol) {
       this.heldSince ??= t;
       if (t - this.heldSince >= this.holdS) { this.i++; this.heldSince = null; this.restG = null; step = this.steps[this.i]; }
     } else this.heldSince = null;
+    // stopped a little short and stayed there: that pour is over. So is a half-done one once the next pour is due.
+    if (step && this.heldSince == null && t - this.stillT >= 3) {
+      const size = step.to - step.from, short = step.to - g, next = this.steps[this.i + 1];
+      if (short <= Math.max(5, size * 0.1) && short < size / 2 || next && t >= next.startAt && short <= size / 2) {
+        this.i++; this.restG = null; step = this.steps[this.i];
+      }
+    }
     if (!step) return { phase: "done", step: null, toGo: 0, nextIn: null, events };
     // the pour has stopped once the weight hasn't risen for a second: an overshoot past the last target is still that pour
     if (this.restG == null && t - this.lastRiseT >= 1) this.restG = Math.max(step.from, this.peak);
-    // already pouring the next step: rising again after the weight settled, or far past the last target
-    const early = (this.restG != null && g > this.restG + 3) || g > step.from + Math.max(15, (step.to - step.from) / 4);
+    // already pouring the next step: rising again after the weight settled. Without a pause it's still the last pour, going over
+    const early = this.restG != null && g > this.restG + 3;
     if (t < step.startAt - 0.2 && !early) {
       const nextIn = step.startAt - t;
       if (step.i > 0) for (const n of [3, 2, 1]) if (nextIn <= n && nextIn > n - 1) this.once(`${step.i}:${n}`, events, "tick");
-      return { phase: "wait", step, toGo: step.to - g, nextIn, events };
+      const over = step.i > 0 ? Math.max(0, g - step.from) : 0, flowing = this.restG == null && over >= 5;
+      if (flowing && over >= 8) this.once(`${step.i}:over`, events, "stop");
+      return { phase: "wait", step, toGo: step.to - g, nextIn, over, flowing, events };
     }
     if (step.i > 0) this.once(`${step.i}:go`, events, "go");
     // a double beep a few grams before the target, or at the finish-by time if you're behind

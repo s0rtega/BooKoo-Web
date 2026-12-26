@@ -34,6 +34,17 @@ export function parseKUltra(text) {
 }
 
 /**
+ * A K-Ultra number inside a sentence: "medium-coarse; K-Ultra ~7.6 (est.)" → 7.6, "K-Ultra 7.8-8.2" → 8.0 (the middle).
+ * Only a number right after "K-Ultra" counts, and one cut off by a length limit ("K-Ultra estimate 7.") doesn't.
+ */
+export function kultraInText(text) {
+  const m = String(text ?? "").match(/k-?ultra[^\d.,;]{0,12}(\d{1,2}\.\d|\d{1,2}(?![\d.]))(?!\s*(?:full|turn|rotation|click))(?:\s*[-–]\s*(\d{1,2}(?:\.\d)?))?/i);
+  if (!m) return null;
+  const a = Number(m[1]), b = m[2] ? Number(m[2]) : a;
+  return a >= 1 && b >= a && b <= 30 ? Math.round((a + b) / 2 * 10) / 10 : null;
+}
+
+/**
  * The setting to dial for a recipe.
  * Returns { setting: "8.0", exact, why } or null (grinder "other", or nothing to go on).
  * - exact: the recipe gives a K-Ultra number (recipe.grindKU, or a grind typed as one).
@@ -46,6 +57,8 @@ export function grinderSetting(recipe, { grinder = "kultra", roastLevel = "" } =
   const adjWhy = adj ? `, ${adj > 0 ? "+" : ""}${fmt(adj)} for the ${adj > 0 ? "deeper" : "shallower"} bed` : "";
   const exact = parseKUltra(recipe.grindKU) ?? parseKUltra(recipe.grind);
   if (exact != null) return { setting: fmt(exact + adj), exact: !adj, why: `from the recipe${adjWhy}` };
+  const inText = kultraInText(recipe.grindKU) ?? kultraInText(recipe.grind);
+  if (inText != null) return { setting: fmt(inText + adj), exact: false, why: `from the recipe's “${recipe.grind || recipe.grindKU}”${adjWhy}` };
   const words = String(recipe.grind || "").toLowerCase();
   const hit = KULTRA_WORDS.find(([re]) => re.test(words));
   let x = hit ? hit[1] : KULTRA_DRIPPER[recipe.dripper] ?? 8.0;

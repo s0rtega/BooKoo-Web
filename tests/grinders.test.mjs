@@ -41,3 +41,13 @@ test("a scaled recipe's grind adjustment shows in the setting", () => {
   assert.deepEqual(grinderSetting({ grind: "7.3", grindAdjust: 0.3 }), { setting: "7.6", exact: false, why: "from the recipe, +0.3 for the deeper bed" });
   assert.equal(grinderSetting({ grind: "medium-fine", grindAdjust: 0.3 }).setting, "7.8");
 });
+
+test("a K-Ultra number inside the grind text is used, as an estimate", () => {
+  const s = (grind) => grinderSetting({ grind, dripper: "switch" }, { roastLevel: "light" }).setting;
+  assert.equal(s("medium-coarse; K-Ultra ~7.6 (est.)"), "7.6");
+  assert.equal(s("medium-coarse; K-Ultra ~7.8-8.2 (est.)"), "8.0");
+  assert.equal(s("K-Ultra about 7.0 (a bit finer than usual)"), "7.0");
+  assert.equal(grinderSetting({ grind: "K-Ultra ~7.6 (est.)" }).exact, false);
+  assert.equal(s("medium-fine; coach's K-Ultra estimate 7."), "7.0"); // cut off by the length limit: the words decide
+  assert.equal(s("medium; K-Ultra 1 full turn"), "7.5");
+});

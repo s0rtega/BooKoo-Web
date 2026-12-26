@@ -1,7 +1,8 @@
 // Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pourSteps, cuesFromPlan, scaleRecipe, steadyWeight, doseAdvice, withHolds, planFromSteps } from "../guide.js";
+import { pourSteps, cuesFromPlan, scaleRecipe, steadyWeight, doseAdvice, withHolds, planFromSteps,
+  spokenNumber, withEditedPlan, lastActionAt, TareKeeper } from "../guide.js";
 
 test("pour steps: each pour starts when the previous point's time is reached; flat stretches are waits", () => {
   assert.deepEqual(pourSteps("0:10=30,0:30=30,1:13=250").map((s) => [s.from, s.to, s.startAt, s.endBy]), [[0, 30, 0, 10], [30, 250, 30, 73]]);
@@ -99,9 +100,68 @@ test("an overshoot past a target is still that pour: the guide waits, it doesn't
   r = g.update(131, 242); assert.equal(r.phase, "pour"); assert.equal(r.step.to, 300); // starting early, after it settled: guided
 });
 
-test("pouring straight on into the next step is noticed without a pause", () => {
-  const g = new PourGuide("0:10=50,0:40=50,1:00=120");
-  g.update(0, 0); g.update(8, 50); g.update(8.6, 50.5);
-  let r = g.update(9, 55); assert.equal(r.phase, "wait");
-  r = g.update(10, 68); assert.equal(r.phase, "pour"); assert.equal(r.step.to, 120);
+test("pouring on past the target says stop, it doesn't ask for the next pour", () => {
+  const g = new PourGuide("0:10=45,0:45=45,1:00=120,1:15=120,1:27=180");
+  let r, stops = 0;
+  for (let t = 0; t <= 74; t += 0.1) {
+    const w = t < 10 ? t * 4.5 : t < 45 ? 45 : t < 60 ? 45 + (t - 45) / 15 * 95 : 140; // 120 g target, 140 g poured
+    r = g.update(t, w);
+    if (t > 57.6 && t < 60) { assert.equal(r.phase, "wait"); if (w > 126) assert.equal(r.flowing, true); }
+    if (t > 57.6) stops += r.events.filter((e) => e === "stop").length;
+  }
+  assert.equal(stops, 1);
+  assert.equal(r.phase, "wait"); assert.equal(r.flowing, false); assert.equal(Math.round(r.over), 20);
+  r = g.update(75.1, 140); assert.equal(r.phase, "pour"); assert.equal(Math.round(r.toGo), 40);
+});
+
+test("stopping a little short moves on after 3 s; a slow pour or a big shortfall doesn't", () => {
+  const plan = "0:10=45,0:45=45,1:00=120";
+  const run = (f, until) => { const g = new PourGuide(plan); let r; for (let t = 0; t <= until; t += 0.1) r = g.update(t, f(t)); return r; };
+  let r = run((t) => Math.min(43, t * 5), 14); assert.equal(r.phase, "wait"); assert.equal(r.step.to, 120);
+  r = run((t) => Math.min(30, t * 5), 20); assert.equal(r.phase, "pour"); assert.equal(r.step.to, 45); // 15 g short: still pour
+  r = run((t) => Math.min(30, t * 5), 46); assert.equal(r.step.to, 120); // but not once the next pour is due
+  r = run((t) => t * 0.4, 100); assert.equal(r.step.to, 45); // 0.4 g/s is slow, not stopped
+  r = run((t) => (t < 10 ? t * 4.5 : t < 45 ? 45 : Math.min(117, 45 + (t - 45) * 5)), 70); assert.equal(r.phase, "done");
+});
+
+test("spoken numbers", () => {
+  for (const [w, n] of [["one twenty", 120], ["two hundred ten", 210], ["forty five", 45], ["three hundred", 300], ["one fifty five", 155], ["fifteen", 15], ["240", 240]]) assert.equal(spokenNumber(w), n, w);
+  assert.ok(Number.isNaN(spokenNumber("pour")));
+});
+
+test("scaling keeps valve, swirl and kettle cues and changes only the weights in them", () => {
+  const r = { name: "Hybrid", dripper: "switch", doseG: 20, plan: "0:10=40,0:56=120,2:30=300", cues: [
+    { at: "0:00", say: "Valve closed, bloom to forty" }, { at: "0:38", say: "Open the valve" },
+    { at: "0:40", say: "Spiral, one twenty by one twenty" }, { at: "1:47", say: "Cool the kettle to seventy" },
+    { at: "2:08", say: "Close the valve, cooler water to three hundred" }, { at: "2:45", say: "Open the valve" },
+    { at: "3:30", say: "Add one hundred grams to the server" }] };
+  assert.deepEqual(scaleRecipe(r, 10).recipe.cues.map((c) => c.say), ["Valve closed, bloom to 20", "Open the valve",
+    "Spiral, 60 by one twenty", "Cool the kettle to seventy", "Close the valve, cooler water to 150", "Open the valve", "Add 50 grams to the server"]);
+});
+
+test("editing the plan moves the pour windows and cues with it", () => {
+  const r = { plan: "0:10=45,1:00=120", steps: [{ start: "0:00", end: "0:10", toG: 45, where: "spiral" }, { start: "0:45", end: "1:00", toG: 120 }],
+    cues: [{ at: "0:45", say: "Pour to one twenty" }] };
+  assert.deepEqual(withEditedPlan(r, r.plan), r);
+  const e = withEditedPlan(r, "0:10=50,1:05=150");
+  assert.equal(planFromSteps(e.steps), "0:10=50,0:45=50,1:05=150");
+  assert.equal(e.steps[0].where, "spiral"); assert.equal(e.cues[0].say, "Pour to 150");
+  const more = withEditedPlan({ ...r, cues: [...r.cues, { at: "1:10", say: "Close the valve" }] }, "0:10=50,1:05=150,1:30=200");
+  assert.equal(more.steps, undefined); assert.deepEqual(more.cues.map((c) => c.say), ["Close the valve"]);
+});
+
+test("a tare during the brew keeps the water already poured", () => {
+  const k = new TareKeeper();
+  assert.equal(k.reading(0, 45), 45);
+  k.tapped(100, 45);
+  assert.equal(k.reading(200, 45.5), 45.5); // still pouring until the scale obeys
+  assert.equal(k.reading(300, 0), 45.5);
+  assert.equal(k.reading(400, 10), 55.5);
+  k.tapped(5000, 10); assert.equal(k.reading(5100, 0.1), 45.5 + 10.1);
+  const lost = new TareKeeper(); lost.tapped(0, 45); lost.reading(3100, 45); assert.equal(lost.reading(9000, 0), 0); // the scale never obeyed
+});
+
+test("the last valve move or swirl, so lifting the dripper before it isn't the end", () => {
+  assert.equal(lastActionAt([{ at: "1:45", say: "Gentle swirl" }, { at: "2:00", say: "Open the valve" }, { at: "3:00", say: "Finish. Close the valve if it still drips" }]), 120);
+  assert.equal(lastActionAt([{ at: "0:45", say: "Pour to 120" }]), null);
 });

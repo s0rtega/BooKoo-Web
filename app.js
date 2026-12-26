@@ -9,7 +9,8 @@ import { COFFEE_FIELDS, daysOffRoast, restNote, coffeeTitle, coffeeStats, coffee
 import { TASTING_STEPS, FLAVOUR_GROUPS, TRAINING } from "./tasting.js";
 import { BrewCamera, cameraSupported, pickMime } from "./video.js";
 import { Beeper } from "./sounds.js";
-import { pourSteps, cuesFromPlan, scaleRecipe, withHolds, planFromSteps, steadyWeight, doseAdvice, PourGuide, paceTone } from "./guide.js";
+import { pourSteps, cuesFromPlan, scaleRecipe, withHolds, planFromSteps, steadyWeight, doseAdvice, PourGuide, paceTone,
+  withEditedPlan, lastActionAt, TareKeeper } from "./guide.js";
 import { DRILLS, scoreSteady, StopDrill, scoreStops, scorePulses, practiceStats } from "./practice.js";
 import { TIERS, compactHistory, brewTotal, buildBackup, planRestore, backupDue } from "./storage.js";
 import { GRINDERS, grinderSetting, kultraDial } from "./grinders.js";
@@ -34,7 +35,7 @@ const store = {
 };
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-06 · voice and camera";
+const APP_VERSION = "2026-12-26 · eight fixes";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -208,7 +209,8 @@ function onWeight(p) {
   }
   if (state.rec) {
     const t = (performance.now() - state.rec.t0) / 1000 * state.rec.speed;
-    state.rec.points.push({ t, g: L.grams - state.rec.baselineG, flow: L.flow, ms: p.ms });
+    state.tare?.reading(performance.now(), L.grams);
+    state.rec.points.push({ t, g: waterG(), flow: L.flow, ms: p.ms });
     if (t > MAX_BREW_S) stopBrew();
     speakDueCues(t);
     guideStep(t);
@@ -218,14 +220,15 @@ function onWeight(p) {
 }
 
 // Lifting the dripper off at the end makes the weight fall a lot and stay down: stop the brew by itself.
-// Only near the end (plan done, or Bed dry tapped), so lifting the dripper to swirl mid-brew doesn't stop it.
+// Only near the end (plan done and no valve move or swirl left, or Bed dry tapped), and without Bed dry only after
+// 8 s, so lifting the dripper to swirl doesn't stop it.
 function checkLift(t) {
   const rec = state.rec, g = waterG();
   rec.maxG = Math.max(rec.maxG || 0, g);
-  const nearEnd = rec.dryAt != null || !state.plan.length || t >= state.plan.at(-1).t - 5;
+  const nearEnd = rec.dryAt != null || !state.plan.length || t >= Math.max(state.plan.at(-1).t - 5, (lastActionAt(state.cues) ?? -10) + 5);
   if (rec.maxG < LIFT_DROP + 5 || !nearEnd || g >= rec.maxG - LIFT_DROP) { rec.liftSeen = null; return; }
   rec.liftSeen ??= t;
-  if (t - rec.liftSeen >= 3) stopBrew();
+  if (t - rec.liftSeen >= (rec.dryAt != null ? 3 : 8)) stopBrew();
 }
 
 function onAutoEvent(p) {
@@ -265,6 +268,7 @@ function showPreBrew() {
 }
 
 function startBrew() {
+  flushTaste(); // the last brew's rating, if it wasn't saved yet
   endWeigh();
   state.videoLog = [];
   state.scaleLog = (state.scaleLog || []).filter((l) => l.startsWith("connected")); state.timerHint = null;
@@ -335,6 +339,7 @@ function armedTick(g) {
 
 function beginRecording(fromWater, lead = [], baselineG = 0) {
   state.armed = false;
+  state.tare = new TareKeeper();
   // one clock: the scale's timer restarts at the first water too
   if (fromWater) { startTimerCheck(); send(CMD.timerReset); send(CMD.timerStart); }
   const speed = state.link?.speed || 1;
@@ -583,13 +588,13 @@ let cam = null;
 function drawOverlay(ctx, w, h) {
   const L = state.live, rec = state.rec;
   const t = rec ? (performance.now() - rec.t0) / 1000 * rec.speed : 0;
-  const pace = rec && state.plan.length ? pacing(state.plan, t, L.grams ?? 0) : null;
+  const pace = rec && state.plan.length ? pacing(state.plan, t, waterG()) : null;
   const fs = Math.round(Math.max(w, h) / 26), pad = Math.round(fs * 0.5), bandH = fs * 2 + pad * 3;
   ctx.fillStyle = "rgba(0,0,0,0.55)";
   ctx.fillRect(0, h - bandH, w, bandH);
   ctx.fillStyle = "#fff"; ctx.textBaseline = "top";
   ctx.font = `600 ${fs}px -apple-system, system-ui, sans-serif`;
-  const g = L.grams == null ? "–" : `${L.grams.toFixed(1)} g`;
+  const g = L.grams == null ? "–" : `${(rec ? waterG() : L.grams).toFixed(1)} g`;
   const f = L.flowS == null ? "–" : `${Math.max(0, L.flowS).toFixed(1)} g/s`;
   ctx.fillText(`${rec ? fmtTime(t) : state.armed ? "waiting for water" : "ready"}   ${g}   ${f}`, pad, h - bandH + pad);
   ctx.font = `${Math.round(fs * 0.75)}px -apple-system, system-ui, sans-serif`;
@@ -813,8 +818,8 @@ function render() {
   requestAnimationFrame(render);
 }
 
-/** Water poured: the reading minus what was on the scale when the water started (normally 0 after the tare). */
-const waterG = () => (state.live.grams ?? 0) - (state.rec?.baselineG || 0);
+/** Water poured: the reading minus what was on the scale when the water started (normally 0), plus what a mid-brew tare hid. */
+const waterG = () => (state.live.grams ?? 0) - (state.rec?.baselineG || 0) + (state.rec ? state.tare?.offset || 0 : 0);
 
 function renderPace(t) {
   const el = $("pace");
@@ -1159,10 +1164,15 @@ function initCoach() {
   $("coachStop").onclick = () => coachCtl?.abort();
   $("saveTaste").onclick = () => {
     const st = $("coachStatus"); st.classList.remove("err");
+    clearTimeout(tasteTimer); tasteTimer = null;
     if (!saveTaste()) { st.textContent = "This brew isn't in the history any more."; st.classList.add("err"); return; }
     st.textContent = "Tasting saved.";
   };
   buildTastingForm();
+  $("tasteArea").addEventListener("click", (e) => { if (e.target.closest("#rating button, #sensory button, #tags button")) tasteTouched(); });
+  for (const ev of ["input", "change"]) $("tasteArea").addEventListener(ev, tasteTouched);
+  window.addEventListener("pagehide", flushTaste);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) flushTaste(); });
   for (const id of ["tCoffee", "tGrind", "tTemp"]) $(id).addEventListener("input", renderChanges);
   $("tCoffeeSel").addEventListener("change", renderChanges);
   renderCueList();
@@ -1216,6 +1226,21 @@ function saveTaste() {
   const b = updateHistory(state.lastId, patch);
   if (state.exp && !state.exp.done) { state.expValue = nextValue(state.exp, loadHistory()); renderExperiment(); }
   return b;
+}
+
+// Answers save by themselves: a moment after each tap, and before anything clears the form.
+let tasteTimer = null;
+function tasteTouched() {
+  clearTimeout(tasteTimer);
+  tasteTimer = setTimeout(flushTaste, 800);
+}
+function flushTaste() {
+  if (!tasteTimer) return;
+  clearTimeout(tasteTimer); tasteTimer = null;
+  const t = readTaste();
+  const had = loadHistory().find((b) => (b.id || b.date) === state.lastId)?.taste;
+  if (!had && !t.rating && !t.notes && !t.changed && !t.tags.length && !Object.keys(t.sensory).length) return; // nothing answered yet
+  if (saveTaste()) { $("coachStatus").classList.remove("err"); $("coachStatus").textContent = "Saved."; }
 }
 
 /** The brew being tasted, as it would be stored, for comparing with earlier brews. */
@@ -1390,6 +1415,7 @@ async function runCoach() {
   if (!apiKey) { st.textContent = "Add your Claude API key in Coach settings first."; st.classList.add("err"); $("coachSettings").open = true; $("coachSettings").scrollIntoView(); return; }
   if (!state.rating) { st.textContent = "Rate the cup first."; st.classList.add("err"); return; }
   const { changes, expWarn } = (() => { const e0 = loadHistory().find((b) => (b.id || b.date) === state.lastId); return e0 ? brewChanges(e0) : {}; })();
+  clearTimeout(tasteTimer); tasteTimer = null;
   const entry = saveTaste();
   if (!entry) { st.textContent = "This brew isn't in the history any more."; st.classList.add("err"); return; }
   const all = loadHistory();
@@ -1420,6 +1446,7 @@ async function runCoach() {
 /** Open a brew from the history: its curve, per-pour table, tasting form (filled in if tasted) and coaching. */
 function openBrew(b) {
   if (state.rec) return;
+  flushTaste();
   $("videoOut").classList.add("hidden");
   const rec = {
     startedAt: b.date, points: (b.points || []).map((p) => ({ t: p.time, g: p.weight, flow: p.flowRate ?? 0, ms: p.scaleMs ?? null })),
@@ -1591,7 +1618,8 @@ function guideHtml() {
   const s = r.step, n = state.guide.steps.length, mm = (x) => fmtTime(x).slice(0, -2);
   const win = (state.rec?.steps || []).find((w) => Math.abs(w.toG - s.to) < 0.5); // the recipe's pour window, if it has one
   const where = win?.where ? `<span class="note" style="flex-basis:100%">${escapeHtml(win.where)}</span>` : "";
-  const base = state.rec?.baselineG ? ` · the scale reads ${Math.round(s.to + state.rec.baselineG)} g then` : "";
+  const shift = (state.rec?.baselineG || 0) - (state.tare?.offset || 0); // what the scale's own display is off by
+  const base = Math.abs(shift) >= 1 ? ` · the scale reads ${Math.round(s.to + shift)} g then` : "";
   if (r.phase === "pour") {
     const span = s.endBy - s.startAt;
     const shouldBe = span > 0 ? s.from + (s.to - s.from) * Math.min(1, Math.max(0, (t - s.startAt) / span)) : s.to;
@@ -1600,8 +1628,11 @@ function guideHtml() {
       <span class="togo">${Math.ceil(r.toGo)} g to go</span>
       <span class="note" style="flex-basis:100%">finish by ${mm(s.endBy)} · should read ${Math.round(shouldBe)} g now${rate ? ` · ${rate} g/s` : ""} · step ${s.i + 1} of ${n}${base}</span>${where}</div>`;
   }
+  if (r.flowing) return `<div class="step"><span class="huge bad">STOP</span><span class="togo">${Math.round(r.over)} g over</span>
+    <span class="note" style="flex-basis:100%">That's fine: the next pour, at ${mm(s.startAt)}, will be smaller. Still to ${Math.round(s.to)} g.</span></div>`;
+  const over = r.over >= 5 ? `<span class="note" style="flex-basis:100%">${Math.round(r.over)} g over: the next pour is ${Math.max(0, Math.round(r.toGo))} g instead of ${Math.round(s.to - s.from)} g.</span>` : "";
   return `<div class="step"><span class="huge">Wait</span><span class="togo">${mm(r.nextIn)}</span>
-    <span class="note" style="flex-basis:100%">pour ${s.i + 1} of ${n} at ${mm(s.startAt)}: to ${Math.round(s.to)} g, finish by ${mm(s.endBy)}${base}</span>${where}</div>`;
+    <span class="note" style="flex-basis:100%">pour ${s.i + 1} of ${n} at ${mm(s.startAt)}: to ${Math.round(s.to)} g, finish by ${mm(s.endBy)}${base}</span>${over}${where}</div>`;
 }
 
 // ------------------------------------------------------------------ pour practice (water only)
@@ -1839,7 +1870,7 @@ function showRecipeForm(r, isNew) {
   $("rfSave").onclick = () => {
     let rec;
     try {
-      rec = normalizeRecipe({ ...r, name: $("rfName").value, dripper: $("rfDripper").value, doseG: $("rfDose").value, grind: $("rfGrind").value,
+      rec = normalizeRecipe({ ...withEditedPlan(r, $("rfPlan").value), name: $("rfName").value, dripper: $("rfDripper").value, doseG: $("rfDose").value, grind: $("rfGrind").value,
         waterC: $("rfTemp").value, pourRateGs: $("rfRate").value, plan: $("rfPlan").value, notes: $("rfNotes").value });
     } catch (err) { $("recipeStatus").textContent = err.message; return; }
     const list = loadRecipes();
@@ -1849,6 +1880,7 @@ function showRecipeForm(r, isNew) {
     f.classList.add("hidden"); f.innerHTML = "";
     $("recipeStatus").textContent = `Saved “${rec.name}”.`;
     if (isNew) state.recipeId = rec.id;
+    else if (rec.id === state.recipeId && !state.rec && !state.armed) useRecipe(rec); // brew what was just saved
     renderRecipes(); renderRecipeLoaded();
   };
 }
@@ -2204,9 +2236,9 @@ $("start").onclick = showPreBrew;
 $("stop").onclick = stopBrew;
 $("dry").onclick = markDry;
 $("tare").onclick = () => {
-  send(CMD.tare);
+  setTimeout(() => send(CMD.tare)); // after the brew knows about it
   if (state.armed) { state.arm = { zeroSeen: false, buf: [], warned: false, tares: [...(state.arm?.tares || []), new Date().toISOString()] }; setStatus("Tared. Waiting for water…"); }
-  else if (state.rec) state.rec.tareEvents.push(new Date().toISOString());
+  else if (state.rec) { state.rec.tareEvents.push(new Date().toISOString()); state.tare?.tapped(performance.now(), state.live.grams ?? 0); }
 };
 $("practiceStart").onclick = startPractice;
 $("testTones").onclick = async () => {
@@ -2239,7 +2271,7 @@ $("dlCsv").onclick = () => state.last && saveFile(exportFileName(state.last, "cs
 $("history").onclick = (e) => {
   const h = loadHistory();
   const dl = e.target.dataset.dl, del = e.target.dataset.del, view = e.target.dataset.view;
-  if (view !== undefined) openBrew(h[view]);
+  if (view !== undefined) { flushTaste(); openBrew(loadHistory()[view]); }
   if (dl !== undefined) { const b = h[dl]; saveFile(exportFileName({ startedAt: b.date }, "json"), JSON.stringify(b, null, 1), "application/json"); }
   if (del !== undefined && confirm("Delete this brew from the history?")) { h.splice(del, 1); saveHistory(h); renderHistory(); }
 };

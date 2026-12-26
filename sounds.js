@@ -9,6 +9,7 @@ export const TONES = {
   stop: [[990, 90], [990, 90, 60]],    // a few grams left: get ready to stop
   fast: [[1250, 140]],                 // too fast: high
   slow: [[320, 220]],                  // too slow: low
+  valve: [[760, 160], [500, 260, 50]], // open or close the valve: two falling notes
 };
 
 /** A mono 16-bit PCM WAV file (as bytes) with the given tone segments, with short fades so they don't click. */

@@ -11,6 +11,8 @@ import { BrewCamera, cameraSupported, pickMime } from "./video.js";
 import { Beeper } from "./sounds.js";
 import { pourSteps, cuesFromPlan, scaleRecipe, withHolds, planFromSteps, steadyWeight, doseAdvice, PourGuide, paceTone,
   withEditedPlan, lastActionAt, TareKeeper } from "./guide.js";
+import { timelineOf, StepGuide, kettlePlan, tightGaps, cooledTo, mm } from "./steps.js";
+import { BrewScreen } from "./brewscreen.js";
 import { DRILLS, scoreSteady, StopDrill, scoreStops, scorePulses, practiceStats } from "./practice.js";
 import { TIERS, compactHistory, brewTotal, buildBackup, planRestore, backupDue } from "./storage.js";
 import { GRINDERS, grinderSetting, kultraDial } from "./grinders.js";
@@ -28,6 +30,7 @@ const COFFEES_KEY = "pourover-coach-coffees";
 const RECIPES_KEY = "pourover-coach-recipes";
 const PRACTICE_KEY = "pourover-coach-practice";
 const BACKUP_KEY = "pourover-coach-backup";
+const LIVE_KEY = "pourover-coach-live"; // the brew in progress, so a reload doesn't lose it
 const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); return true; } catch { return false; } },
@@ -35,7 +38,7 @@ const store = {
 };
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-26 · eight fixes";
+const APP_VERSION = "2026-12-26 · pouring screen";
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -111,6 +114,7 @@ class SimScale {
     this.speed = speed;
     this.name = "Demo scale";
     this.raw = 0; this.offset = 0; this.pourStart = null; this.base = 0;
+    this.pours = SimScale.POURS; this.liftAt = SimScale.POURS.at(-1)[1] + 30;
     this.timerMs = 0; this.timerRunning = false; this.smoothing = false;
     this.lastRaw = 0; this.flow = 0;
     this.prevNow = performance.now();
@@ -120,7 +124,7 @@ class SimScale {
   static POURS = [[0, 10, 45], [45, 65, 120], [75, 95, 180], [105, 125, 230], [135, 170, 300]];
   rawAt(t) {
     let g = 0;
-    for (const [a, b, target] of SimScale.POURS) {
+    for (const [a, b, target] of this.pours) {
       if (t < a) break;
       g = t >= b ? target : g + (target - g) * (t - a) / (b - a);
     }
@@ -136,8 +140,8 @@ class SimScale {
       // a human hand isn't a pump: wobble the pour rate a little (still never pours backwards)
       this.raw = this.base + this.rawAt(t + 0.35 * Math.sin(t * 2.1)) + (Math.random() - 0.5) * 0.05;
       if (this.setup) this.raw += 20; // ?setup=1: the coffee went in after the tare (see below)
-      // 30 s after the last pour the barista lifts off a 110 g dripper with 20 g of coffee holding 42 g of water
-      if (t > SimScale.POURS.at(-1)[1] + 30) this.raw -= 172;
+      // 30 s after the last step the barista lifts off a 110 g dripper with 20 g of coffee holding 42 g of water
+      if (t > this.liftAt) this.raw -= 172;
     }
     const inst = dt > 0 ? (this.raw - this.lastRaw) / dt : 0;
     this.flow = this.flow * 0.6 + inst * 0.4;
@@ -156,8 +160,11 @@ class SimScale {
     if (cmd === CMD.timerStop) this.timerRunning = false;
     if (cmd === CMD.timerReset || cmd === CMD.tareAndStart) this.timerMs = 0;
     if (cmd === CMD.flowSmoothing) this.smoothing = d1 === 1;
-    // after a tare the demo barista starts pouring 2 s later
-    if (cmd === CMD.tare || cmd === CMD.tareAndStart) {
+    // after a tare the demo barista starts pouring 2 s later: the loaded recipe, or the water into the server at the end
+    if ((cmd === CMD.tare || cmd === CMD.tareAndStart) && !state.rec) {
+      const tl = state.screenTl;
+      if (state.bypass) { this.pours = [[0, 12, state.bypass.addG]]; this.liftAt = 1e9; }
+      else if (tl) { this.pours = tl.pours.map((p) => [p.at, p.end, p.to]); this.liftAt = Math.max(...tl.items.map((x) => x.end || x.at)) + 30; }
       this.base = this.raw; this.pourStart = null;
       clearTimeout(this.startTimer);
       // ?setup=1 replays a real mistake: coffee tipped in 1 s after the tare, the dripper lifted off at 5 s
@@ -200,6 +207,7 @@ function onWeight(p) {
     state.batteryWarned = true;
     if (!state.rec) setStatus(`Scale battery at ${p.battery}%: charge it soon, or it may switch off mid-brew.`);
   }
+  L.at = performance.now();
   if (L.smoothing !== p.smoothing) { L.smoothing = p.smoothing; $("smoothing").checked = p.smoothing; }
   if (state.armed) armedTick(L.grams);
   if (state.practice) practiceTick(L.grams);
@@ -209,10 +217,11 @@ function onWeight(p) {
   }
   if (state.rec) {
     const t = (performance.now() - state.rec.t0) / 1000 * state.rec.speed;
+    if (state.rec.lostAt != null) scaleBack(t);
     state.tare?.reading(performance.now(), L.grams);
     state.rec.points.push({ t, g: waterG(), flow: L.flow, ms: p.ms });
     if (t > MAX_BREW_S) stopBrew();
-    speakDueCues(t);
+    speakDueCues(state.sg ? t - state.sg.delay : t); // the steps move when a pour runs late
     guideStep(t);
     if (state.rec) checkLift(t);
   }
@@ -225,7 +234,7 @@ function onWeight(p) {
 function checkLift(t) {
   const rec = state.rec, g = waterG();
   rec.maxG = Math.max(rec.maxG || 0, g);
-  const nearEnd = rec.dryAt != null || !state.plan.length || t >= Math.max(state.plan.at(-1).t - 5, (lastActionAt(state.cues) ?? -10) + 5);
+  const nearEnd = rec.dryAt != null || !state.plan.length || (state.sg ? state.sgNow?.phase === "drain" || t >= state.plan.at(-1).t + 60 : false) || !state.sg && t >= Math.max(state.plan.at(-1).t - 5, (lastActionAt(state.cues) ?? -10) + 5);
   if (rec.maxG < LIFT_DROP + 5 || !nearEnd || g >= rec.maxG - LIFT_DROP) { rec.liftSeen = null; return; }
   rec.liftSeen ??= t;
   if (t - rec.liftSeen >= (rec.dryAt != null ? 3 : 8)) stopBrew();
@@ -249,22 +258,127 @@ function showPreBrew() {
   const e = escapeHtml, r = loadRecipes().find((x) => x.id === state.recipeId);
   const edited = r && (r.plan !== $("plan").value.trim() || (r.doseG && r.doseG !== Number($("dose").value)));
   const dose = Number($("dose").value) || null, water = state.plan.at(-1)?.g;
-  const box = $("preBrew");
+  const box = $("preBrew"), tl = usesScreen() ? timelineOf(brewRecipe()) : null, kp = tl && kettlePlan(tl), cup = kp && Object.values(kp.cups)[0];
+  const cools = tl?.items.some((x) => x.kind === "water"), gaps = tl ? tightGaps(tl, dose) : [];
   box.innerHTML = `<b>Before you start</b>
     <div class="note" style="margin:4px 0">Recipe: <b>${r ? e(r.name) + (edited ? " (edited)" : "") : "your own plan"}</b>
       · ${dose ? `${dose} g coffee` : "no dose set"}${water ? ` · ${water} g water` : ""}<br><span class="plan-text">${e(effectivePlanText())}</span></div>
     <ol class="steps" style="margin:6px 0">
       <li>Rinse the paper in the dripper and pour the rinse water away.</li>
-      <li>Server on the scale, dripper on top, <b>coffee in</b>, bed levelled.</li>
+      ${cup ? `<li><b>After the rinse, put ${kp.fill} g of water in the kettle</b> (weigh it) and heat it to ${tl.start.waterC} °C. Put <b>${cup} g of room-temperature water in a cup</b>:
+        the guide says when to add it. When you do, switch off the kettle's hold temperature, or it heats back up.</li>`
+        : cools ? `<li>This recipe changes to cooler water partway: have it ready.</li>` : ""}
+      <li>Server on the scale, dripper on top, <b>coffee in</b>, bed levelled.${tl?.start.valve ? ` Valve <b>${tl.start.valve}</b>.` : ""}</li>
       <li>Hands off the scale. <b>Ready</b> tares it to 0 with everything on it.</li>
       <li>Then pour: the clock starts by itself when the water lands, not before.</li>
-    </ol>
+    </ol>${gaps.length ? `<p class="note" style="margin:0 0 6px"><b>Tight timing in this recipe:</b> ${e(gaps.join(" "))}</p>` : ""}
     <div class="controls"><button id="preReady" class="primary">Ready: tare and wait for water</button><button id="preCancel">Cancel</button></div>`;
   box.classList.remove("hidden");
   primeAudio(); // inside the tap, so the tones can play later
   $("preReady").onclick = () => { box.classList.add("hidden"); startBrew(); };
   $("preCancel").onclick = () => box.classList.add("hidden");
   box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+// ------------------------------------------------------------------ the full-screen guide
+/** The new pouring screen, unless it's switched off (the box beside Start, or ?ui=old) or there is no plan to follow. */
+const usesScreen = () => $("fullGuide").checked && new URLSearchParams(location.search).get("ui") !== "old" && state.plan.length > 0;
+/** What is about to be brewed, as one recipe: the loaded one if its plan wasn't edited, else the plan box and its cues. */
+function brewRecipe() {
+  const r = activeRecipe(), plan = $("plan").value.trim(), same = r && r.plan === plan;
+  return { dripper: $("dripper").value, doseG: Number($("dose").value) || null, plan, cues: state.cues, pourRateGs: state.targetRate,
+    waterC: r?.waterC || null, ...(same ? { steps: r.steps, notes: r.notes } : {}) };
+}
+const screen = new BrewScreen($("brew"), (a) => SCREEN_ACTS[a]?.());
+const brewT = () => (performance.now() - state.rec.t0) / 1000 * state.rec.speed;
+const scaleLive = () => !!state.link && performance.now() - (state.live.at ?? 0) < 3000;
+const SCREEN_ACTS = {
+  cancel: () => stopBrew(), stop: () => stopBrew(), tare: () => $("tare").onclick(), dry: () => markDry(),
+  undo: () => { if (state.rec) { state.rec.dryAt = null; state.rec.liftSeen = null; $("dry").textContent = "Bed dry"; } },
+  skip: () => { if (state.rec) { state.sg.skip(brewT(), waterG()); state.guide?.skip(); } },
+  tones: () => { $("tones").checked = !$("tones").checked; saveSettings(); },
+  page: () => { screen.hide(); updateBar(); },
+  reconnect: () => $("connect").onclick(),
+  done: () => { state.bypass = null; closeScreen(); if (state.last) $("result").scrollIntoView({ block: "start" }); },
+};
+$("brewBar").onclick = () => { openScreen(); };
+
+function openScreen() {
+  screen.show(); updateBar();
+  // Back would leave the page and lose the brew: it closes nothing while a brew runs
+  history.scrollRestoration = "manual";
+  if (!history.state?.brew) history.pushState({ brew: true }, "");
+  cancelAnimationFrame(state.screenRaf);
+  const loop = () => { if (!screen.open) return; paintScreen(); state.screenRaf = requestAnimationFrame(loop); };
+  loop();
+}
+function closeScreen() {
+  screen.hide(); state.screenTl = null; updateBar();
+  if (history.state?.brew) { state.leaving = true; history.back(); }
+}
+addEventListener("popstate", () => {
+  if (state.leaving) { state.leaving = false; return; }
+  if (!state.screenTl) return;
+  if (state.rec || state.armed) { history.pushState({ brew: true }, ""); if (!screen.open) openScreen(); screen.toast("Still brewing. Use Stop to end it."); }
+  else SCREEN_ACTS.done();
+});
+function updateBar() {
+  const on = !!state.screenTl && !!(state.rec || state.armed) && !screen.open;
+  $("brewBar").classList.toggle("hidden", !on);
+  if (on) $("brewBar").textContent = `Brew in progress${state.rec ? ` ${mm(Math.floor(brewT()))}` : ""} · Return`;
+}
+function paintScreen() {
+  const rec = state.rec, L = state.live, phase = state.bypass ? "bypass" : !rec ? "armed" : rec.dryAt != null ? "lift" : "brew";
+  if (phase === "brew" && !state.sgNow) state.sgNow = state.sg.update(brewT(), waterG(), 0, scaleLive());
+  screen.paint({ phase, out: state.sgNow, guide: state.sg, tl: state.sg.tl, kp: state.kp, t: rec ? brewT() : 0,
+    grams: rec ? waterG() : 0, reading: L.grams, shift: rec ? Math.round((rec.baselineG - (state.tare?.offset || 0)) * 10) / 10 : 0,
+    flow: Math.max(0, L.flowS ?? 0), live: scaleLive(), link: !!state.link, dose: rec?.dose || Number($("dose").value) || null, dryAt: rec?.dryAt,
+    addG: state.bypass?.addG, warnG: state.arm?.warned ? L.grams : 0, tones: $("tones").checked, awake: $("wakeNote").classList.contains("hidden"),
+    camera: !$("camOn").checked ? null : cam?.recording ? "on" : "off" });
+}
+
+// The scale can drop out, and a reload always drops it (Bluetooth has to be tapped again): the brew goes on by the clock.
+setInterval(() => {
+  if (!state.rec || !state.screenTl) return;
+  updateBar();
+  const t = brewT();
+  if (!scaleLive()) {
+    if (state.rec.lostAt == null) { state.rec.lostAt = t; state.rec.lostG = waterG(); scaleLog(`no weight from ${mm(t)}`); }
+    guideStep(t);
+    if (t > MAX_BREW_S) stopBrew();
+  }
+}, 200);
+function scaleBack(t) {
+  const rec = state.rec;
+  rec.gaps = [...(rec.gaps || []), { from: Math.round(rec.lostAt * 10) / 10, to: Math.round(t * 10) / 10 }];
+  // it was switched off and on: it starts again from 0 with everything on it
+  if (Math.abs(state.live.grams) < 2 && rec.lostG > 10) state.tare.offset += rec.lostG - waterG();
+  rec.lostAt = null;
+  scaleLog(`weight back at ${mm(t)}`);
+}
+/** Kept on the phone while a brew runs, points thinned to 2 a second. */
+function saveLive() {
+  if (!state.rec || !state.screenTl) return;
+  let last = -1;
+  const points = state.rec.points.filter((p) => (p.t - last >= 0.5 ? ((last = p.t), true) : false)).map((p) => ({ t: +p.t.toFixed(2), g: +p.g.toFixed(2), flow: +(+p.flow).toFixed(2), ms: p.ms }));
+  store.set(LIVE_KEY, JSON.stringify({ rec: { ...state.rec, points }, sg: state.sg.save(), kp: state.kp, offset: state.tare?.offset || 0, cueIdx: state.cueIdx, cues: state.cues, plan: state.plan }));
+}
+setInterval(saveLive, 5000);
+addEventListener("pagehide", saveLive);
+document.addEventListener("visibilitychange", () => { if (document.hidden) saveLive(); });
+/** After a reload in the middle of a brew: carry on by the clock, or save what there is if it was a while ago. */
+function restoreLive() {
+  const o = loadJson(LIVE_KEY, null);
+  store.del(LIVE_KEY);
+  if (!o?.rec?.points?.length || !o.sg) return;
+  const away = (Date.now() - Date.parse(o.rec.startedAt)) / 1000 * o.rec.speed;
+  const rec = { ...o.rec, t0: performance.now() - (Date.now() - Date.parse(o.rec.startedAt)) };
+  if (!(away >= 0 && away < MAX_BREW_S)) { if (rec.points.length >= 5) { state.last = rec; state.lastId = addHistory(rec).id; setStatus("The brew that was interrupted is saved in History."); } return; }
+  state.rec = rec; state.sg = StepGuide.load(o.sg); state.sgNow = null; state.kp = o.kp; state.screenTl = state.sg.tl; state.guide = null;
+  state.tare = new TareKeeper(); state.tare.offset = o.offset; state.live.grams = rec.points.at(-1).g + rec.baselineG - o.offset;
+  state.cueIdx = o.cueIdx; state.cues = o.cues; state.plan = o.plan; state.paceMem = {};
+  toggleBrewButtons(true); keepScreenOn(true);
+  openScreen(); screen.toast("The page reloaded. Your brew is still running.");
 }
 
 function startBrew() {
@@ -277,6 +391,8 @@ function startBrew() {
   state.guide = state.plan.length ? new PourGuide(state.plan) : null;
   state.guideNow = null; state.paceMem = {};
   saveSettings();
+  state.sg = state.sgNow = state.screenTl = state.bypass = null;
+  if (usesScreen()) { const tl = timelineOf(brewRecipe()); state.screenTl = tl; state.kp = kettlePlan(tl); state.sg = new StepGuide(tl); }
   if (Number($("dose").value) > 0) { // ratio on the scale (firmware ≥ 4, ratio mode): the scale echoes the dose when it takes it
     const dose = Number($("dose").value);
     state.doseSent = { g: dose, ok: false };
@@ -296,6 +412,7 @@ function startBrew() {
   toggleBrewButtons(true);
   keepScreenOn(true);
   if ($("camOn").checked) startVideo();
+  if (state.sg) openScreen();
 }
 
 /**
@@ -403,6 +520,10 @@ function stopBrew() {
   keepScreenOn(false);
   setStatus(state.link ? `Connected to ${state.link.name}` : "Not connected");
   const clip = endVideo();
+  store.del(LIVE_KEY);
+  // water that goes into the server: tare, so the scale (and the big number) count it from 0
+  const bypass = rec && state.sg?.tl.bypass && state.link && (rec.dryAt != null || rec.liftSeen != null) ? state.sg.tl.bypass : null;
+  if (bypass && screen.open) { state.bypass = bypass; send(CMD.tare); } else closeScreen();
   if (!rec || rec.points.length < 5) return;
   if (clip) clip.then((f) => showVideo(f, rec));
   state.last = rec;
@@ -997,14 +1118,16 @@ function onConnected(link) {
 
 function onDisconnected(msg) {
   clearInterval(keepAwakeTimer);
-  if (state.rec) stopBrew();
+  const goesOn = state.rec && state.screenTl; // the full-screen guide carries on by the clock until you reconnect
+  if (state.rec && !goesOn) stopBrew();
   state.link = null; state.armed = false;
+  if (state.screenTl && !goesOn) { state.bypass = null; closeScreen(); keepScreenOn(false); endVideo(); }
   for (const id of ["start", "tare", "reset", "smoothing", "weighBtn", "practiceStart"]) $(id).disabled = true;
   endWeigh();
   if (state.practice) finishPractice(true);
   $("connect").classList.remove("hidden"); $("demo").classList.remove("hidden");
   $("disconnect").classList.add("hidden");
-  toggleBrewButtons(false);
+  if (!goesOn) toggleBrewButtons(false);
   setStatus(msg);
 }
 
@@ -1025,7 +1148,7 @@ function saveSettings() {
   store.set(SETTINGS_KEY, JSON.stringify({ plan: $("plan").value, dose: $("dose").value,
     dripper: $("dripper").value || state.savedDripper || "v60", recipeId: state.recipeId || null,
     name: $("name").value, coffeeId: $("coffeeSel").value || state.savedCoffeeId || "", autostart: $("autostart").checked, cues: state.cues, speakCues: $("speakCues").checked,
-    targetRate: $("targetRate").value, dripperG: $("dripperG").value, grinder: $("grinder").value || state.savedGrinder || "kultra", myDose: state.myDose || null, tones: $("tones").checked }));
+    targetRate: $("targetRate").value, dripperG: $("dripperG").value, grinder: $("grinder").value || state.savedGrinder || "kultra", myDose: state.myDose || null, tones: $("tones").checked, fullGuide: $("fullGuide").checked }));
   renderCueList();
   state.dirty = true;
 }
@@ -1048,6 +1171,7 @@ function loadSettings() {
       state.recipeId = s.recipeId || null;
       $("speakCues").checked = s.speakCues !== false;
       $("tones").checked = s.tones !== false;
+      $("fullGuide").checked = s.fullGuide !== false;
     }
   } catch { /* defaults */ }
   saveSettings();
@@ -1603,12 +1727,22 @@ function scaleAndUse(r, dose) {
 const beeper = new Beeper();
 /** iOS only plays sound after a tap: unlock the tones inside the Start (or Test tones) tap. */
 function primeAudio() { try { beeper.unlock(); } catch { /* no sound */ } }
-const SOUNDS = Object.fromEntries(["tick", "go", "stop", "fast", "slow"].map((n) => [n, () => beeper.play(n)]));
+const SOUNDS = Object.fromEntries(["tick", "go", "stop", "fast", "slow", "valve"].map((n) => [n, () => beeper.play(n)]));
 function guideStep(t) {
+  if (state.sg) {
+    if (state.rec?.dryAt != null) return;
+    const live = scaleLive(), flow = Math.max(0, state.live.flowS ?? 0), o = state.sg.update(t, waterG(), live ? flow : 0, live), x = o.item;
+    state.sgNow = o;
+    if (live && o.phase === "action" && x.kind === "water" && !x.checked) { x.checked = true; x.toC = cooledTo(state.sg.tl, state.kp, x, waterG()); }
+    if ($("tones").checked) {
+      for (const ev of o.ev) SOUNDS[ev]?.();
+      if (o.phase === "pour" && live) { const p = paceTone(t, flow, x.rate || state.targetRate, state.paceMem); if (p) SOUNDS[p](); }
+    }
+  }
   if (!state.guide || state.rec?.dryAt != null) return;
   const r = state.guide.update(t, waterG());
   state.guideNow = r; state.guideT = t;
-  if (!$("tones").checked) return;
+  if (state.sg || !$("tones").checked) return; // the full-screen guide has its own tones
   for (const ev of r.events) SOUNDS[ev]?.();
   if (r.phase === "pour") { const p = paceTone(t, state.live.flowS, state.targetRate, state.paceMem); if (p) SOUNDS[p](); }
 }
@@ -2243,10 +2377,10 @@ $("tare").onclick = () => {
 $("practiceStart").onclick = startPractice;
 $("testTones").onclick = async () => {
   primeAudio();
-  const seq = ["tick", "tick", "tick", "go", "stop", "slow", "fast"];
+  const seq = ["tick", "tick", "tick", "go", "stop", "slow", "fast", "valve"];
   let ok = true;
   for (const [i, n] of seq.entries()) { await new Promise((r) => setTimeout(r, i ? 700 : 300)); ok = (await beeper.play(n)) && ok; }
-  setStatus(ok ? "Tones: 3-2-1 ticks, go, the stop double beep, then the low (pour faster) and high (pour slower) tones. Heard nothing? Check the volume buttons."
+  setStatus(ok ? "Tones: 3-2-1 ticks, go, the stop double beep, the low (pour faster) and high (pour slower) tones, then the falling valve tone. Heard nothing? Check the volume buttons."
     : "The phone blocked the tones. Tap Test tones again; if it still fails, use spoken cues.");
 };
 $("practiceStop").onclick = () => finishPractice(state.practice?.drill !== "stop" || !state.practice?.sd?.stops.length);
@@ -2261,7 +2395,7 @@ $("camOn").onchange = (e) => setCamera(e.target.checked);
 $("camFlip").onclick = () => cam?.on && !cam.recording && setCamera(true, cam.facing === "user" ? "environment" : "user");
 $("reset").onclick = () => send(CMD.timerReset);
 $("smoothing").onchange = (e) => send(CMD.flowSmoothing, e.target.checked ? 1 : 0);
-for (const id of ["plan", "dose", "name", "autostart", "targetRate", "dripperG", "tones"]) $(id).addEventListener("change", saveSettings);
+for (const id of ["plan", "dose", "name", "autostart", "targetRate", "dripperG", "tones", "fullGuide"]) $(id).addEventListener("change", saveSettings);
 $("dlJson").onclick = () => {
   if (!state.last) return;
   const stored = loadHistory().find((b) => (b.id || b.date) === state.lastId);
@@ -2300,4 +2434,5 @@ $("expPanel").addEventListener("toggle", () => { if ($("expPanel").open && !stat
   $("howTo").addEventListener("toggle", () => store.set("pourover-coach-howto", $("howTo").open ? "open" : "closed"));
 }
 renderHistory();
+restoreLive();
 requestAnimationFrame(render);

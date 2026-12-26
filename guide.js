@@ -236,6 +236,8 @@ export class PourGuide {
     this.stillG = 0; this.stillT = 0; // since when the weight has been still
   }
   once(key, events, name) { if (!this.fired.has(key)) { this.fired.add(key); events.push(name); } }
+  /** Leave the current pour where it is. */
+  skip() { this.i = Math.min(this.i + 1, this.steps.length); this.heldSince = null; this.restG = null; }
   update(t, g) {
     const events = [];
     let step = this.steps[this.i];

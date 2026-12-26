@@ -124,9 +124,54 @@
   input[readonly] { opacity: .75; }
   .exp-table { font-size: 13px; } .exp-table td, .exp-table th { padding: 6px 3px; }
   select { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); width: 100%; }
+  /* the full-screen pouring guide (brewscreen.js) */
+  @supports (font: -apple-system-body) { html { font: -apple-system-body; } }
+  #brew, #brewBar { --act: #6b4426; --pour: #1f56a8; --stop: #a3261d; --edge: #8f8274; --mut: #675b4f; --water: #1f56a8; --note: #fbeccb; --on: #fff; }
+  @media (prefers-color-scheme: dark) { #brew, #brewBar { --act: #8f5a24; --pour: #2760b5; --edge: #8d8071; --mut: #b5a99b; --water: #8db8f7; --note: #3a2d13; --on: #1d1a17; } }
+  body.brewing { overflow: hidden; }
+  #brewBar { position: sticky; top: 0; z-index: 25; width: 100%; border-radius: 0; border: 0; min-height: 52px; background: var(--pour); color: #fff; font-weight: 700; font-size: 17px; }
+  #brew { position: fixed; inset: 0; z-index: 30; background: var(--bg); color: var(--ink); font: 1.0625rem/1.42 system-ui, -apple-system, "Segoe UI", sans-serif; touch-action: manipulation; }
+  #brew .in { height: 100%; max-width: 560px; margin: auto; display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: auto auto minmax(0,1fr) auto auto auto; gap: clamp(4px,1.1vh,10px);
+    padding: calc(4px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left)); }
+  #brew .meter { grid-row: 1; } #brew .chips { grid-row: 2; } #brew .hero { grid-row: 3; } #brew .nexts { grid-row: 4; } #brew .tl { grid-row: 5; } #brew .ctl { grid-row: 6; }
+  #brew .in > * { min-width: 0; } #brew .num { font-variant-numeric: tabular-nums; } #brew svg { flex: none; display: block; }
+  #brew .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #brew .btn { display: flex; align-items: center; justify-content: center; min-height: 52px; padding: 8px 14px; border-radius: 14px; border: 1.5px solid var(--edge); background: none; color: inherit; font-weight: 650; line-height: 1.2; }
+  #brew .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on); } #brew .btn.danger { color: var(--bad); border-color: var(--bad); }
+  #brew :focus-visible { outline: 3px solid var(--water); outline-offset: 2px; }
+  #brew .meter { display: flex; justify-content: space-between; align-items: baseline; min-height: 1.2em; font-variant-numeric: tabular-nums; font-weight: 750; font-size: clamp(34px,10vw,44px); line-height: 1.2; letter-spacing: -.02em; }
+  #brew .meter small { font-size: min(1.125rem,24px); font-weight: 650; letter-spacing: 0; color: var(--mut); } #brew .meter .btn { min-height: 46px; font-size: 17px; letter-spacing: 0; }
+  #brew .chips { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 8px; } #brew .chips:empty { display: none; }
+  #brew .chips div { display: flex; align-items: center; gap: 6px; min-height: 46px; padding: 4px 8px; border-radius: 12px; border: 2px solid var(--edge); font-weight: 700; font-size: min(1.125rem,24px); line-height: 1.1; white-space: nowrap; }
+  #brew .chips small { display: block; font-size: min(.8125rem,16px); font-weight: 600; } #brew .chips .cl { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  #brew .chips .new { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--accent); }
+  #brew .hero { border-radius: 22px; padding: clamp(8px,1.8vh,18px) 16px; display: grid; grid-template-columns: minmax(0,1fr); align-content: center; justify-items: center; text-align: center; gap: clamp(4px,1vh,10px); min-height: 0; overflow: hidden; background: var(--panel); border: 2px solid var(--line); }
+  #brew .hero.pour { background: var(--pour); color: #fff; border-color: var(--pour); } #brew .hero.action { background: var(--act); color: #fff; border-color: var(--act); }
+  #brew .hero.over { background: var(--stop); color: #fff; border-color: var(--stop); } #brew .hero.over .verb { font-size: clamp(44px,min(15vw,9vh),72px); } #brew .hero.ready { border: 6px solid var(--accent); }
+  #brew .verb { font-size: clamp(33px,min(10.5vw,6.4vh),52px); font-weight: 780; line-height: 1.04; letter-spacing: -.02em; text-wrap: balance; }
+  #brew .huge { font-size: clamp(84px,min(44vw,21vh),190px); font-weight: 780; line-height: .92; letter-spacing: -.045em; } #brew .huge.txt { font-size: clamp(64px,min(29vw,18vh),150px); }
+  #brew .unit { font-size: min(1.375rem,30px); font-weight: 700; line-height: 1.1; margin-top: .25em; } #brew .target { font-size: clamp(28px,min(9vw,5.4vh),44px); font-weight: 750; }
+  #brew .det { font-size: clamp(20px,min(5.6vw,1.5rem),32px); font-weight: 600; line-height: 1.2; text-wrap: balance; } #brew .sub { font-size: min(1.125rem,24px); font-weight: 650; line-height: 1.25; text-wrap: balance; }
+  #brew .hero svg.v { width: min(56vw,24vh,240px); height: auto; }
+  #brew .bar { width: 100%; height: 14px; border-radius: 7px; background: rgba(255,255,255,.28); position: relative; } #brew .bar i { position: absolute; inset: 0 auto 0 0; border-radius: 7px; background: #fff; }
+  #brew .bar u { position: absolute; top: -5px; bottom: -5px; width: 4px; margin-left: -2px; background: #fff; border-radius: 2px; box-shadow: 0 0 0 2px var(--pour); } #brew [hidden] { display: none; }
+  #brew .rate { font-size: min(1.375rem,28px); font-weight: 750; line-height: 1.1; min-height: 24px; } #brew .band { width: 100%; background: var(--act); border: 2px solid #fff; border-radius: 14px; padding: 8px 12px; font-size: min(1.5rem,30px); font-weight: 780; line-height: 1.1; }
+  #brew .nexts { min-height: 46px; display: flex; align-items: center; gap: 10px; font-size: min(1.25rem,28px); font-weight: 650; line-height: 1.15; padding: 0 4px; } #brew .nexts .k { color: var(--mut); font-size: min(1rem,20px); }
+  #brew .tl { height: 22px; position: relative; } #brew .tl::before { content: ""; position: absolute; left: 0; right: 0; top: 13px; height: 2px; background: var(--edge); }
+  #brew .tl i { position: absolute; top: 8px; height: 12px; border-radius: 3px; background: var(--water); } #brew .tl b { position: absolute; top: 7px; width: 4px; height: 14px; margin-left: -2px; background: var(--accent); } #brew .tl u { position: absolute; top: 1px; bottom: 0; width: 3px; margin-left: -1px; background: var(--ink); }
+  #brew .ctl { display: flex; gap: 10px; } #brew .ctl .btn { min-height: 62px; font-size: min(1.25rem,27px); } #brew .grow { flex: 1; }
+  #brew.f1 .tl, #brew.f2 .nexts, #brew.f3 .det, #brew.f3 .sub { display: none; } #brew.f4 .huge { font-size: clamp(56px,14vh,110px); } #brew.f4 .hero svg.v { width: 22vh; } #brew.f5 .chips { display: none; } #brew.f5 .verb { font-size: 30px; }
+  #brew .shade { position: fixed; inset: 0; width: 100%; background: rgba(0,0,0,.5); border: 0; border-radius: 0; }
+  #brew .sheet { position: fixed; left: 0; right: 0; bottom: 0; max-width: 560px; max-height: 90%; overflow: auto; margin: auto; background: var(--bg); border-radius: 22px 22px 0 0; padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); display: grid; gap: 8px; }
+  #brew .sheet h2 { margin: 0; font-size: 20px; } #brew .sheet button:not(.btn) { display: grid; gap: 2px; min-height: 60px; text-align: left; font-size: 17px; } #brew .sheet button span { font-size: 15px; color: var(--mut); }
+  #bsToast { position: absolute; left: 16px; right: 16px; top: calc(56px + env(safe-area-inset-top)); background: var(--ink); color: var(--bg); border-radius: 14px; padding: 12px 14px; font-weight: 600; text-align: center; } #bsToast:empty { display: none; }
+  @media (max-height: 700px) { #brew .hero { padding: 6px 14px; gap: 4px; } #brew .nexts { min-height: 38px; font-size: min(1.125rem,26px); } #brew .ctl .btn { min-height: 56px; } #brew .chips div { min-height: 42px; } }
+  @media (orientation: landscape) and (max-height: 480px) { #brew .in { max-width: none; gap: 3px; } #brew .tl { display: none; } #brew .huge, #brew .huge.txt { font-size: 22vh; } #brew .verb { font-size: 9vh !important; } #brew .ctl .btn { min-height: 48px; } }
 </style>
 </head>
 <body>
+<div id="brew" class="hidden"></div>
+<button id="brewBar" class="hidden"></button>
 <header>
   <h1>☕ Pour-Over Coach · Scale</h1>
   <span class="status" id="status">Not connected</span>
@@ -166,13 +211,13 @@
         <li><b>Tap Start brew</b>, check the recipe and the list, then tap <b>Ready</b>. The scale tares to 0 with everything
           on it and the status says <i>Waiting for water</i>. Don't touch the scale now. The clock and the recording start
           by themselves when the water lands, never before. If you put the coffee in after Ready, the app says so: tap Tare.</li>
-        <li><b>Pour</b> following the steps: "Pour to 120 g" with the grams to go, then "Wait" with a countdown.
+        <li><b>Pour</b> following the full screen: the big number is the same as on the scale, with the target under it. Between pours it counts down.
           With <i>Tones</i> on, keep your eyes on the coffee: a double beep means a few grams left (stop soon),
           3-2-1 ticks then a long beep mean pour now, a low tone means pour faster and a high one slower. Silence is good.
           Don't lean on the scale or rest the kettle on it. A swirl is fine.</li>
-        <li>When the water has drained and the bed looks dry, tap <b>Bed dry</b>.</li>
+        <li>When the water has drained and the bed looks dry, tap <b>Bed dry</b> (tapped too early? <i>Undo</i>).</li>
         <li><b>Lift the dripper off</b> the server and put it aside. The recording stops by itself after about 3 seconds,
-          or 8 if you didn't tap Bed dry (you can also tap Stop brew). Leave the server on the scale until it stops.</li>
+          or 8 if you didn't tap Bed dry (you can also tap Stop). Leave the server on the scale until it stops.</li>
         <li><b>Taste and rate:</b> tap a number from 1 to 10 (or <i>Guide me through tasting</i>), then <i>Coach this brew</i> or <i>Save tasting only</i>.</li>
       </ol>
     </details>
@@ -200,6 +245,7 @@
     <label class="check"><input type="checkbox" id="smoothing" disabled> Flow smoothing</label>
     <label class="check hidden"><input type="checkbox" id="autostart" checked> Start when water hits the scale</label>
     <label class="check"><input type="checkbox" id="tones" checked> Tones</label> <button id="testTones" title="Play the guide's tones">Test tones</button>
+    <label class="check"><input type="checkbox" id="fullGuide" checked> Full-screen guide (off: the old layout)</label>
     <label class="check"><input type="checkbox" id="camOn"> Record video</label>
   </section>
 

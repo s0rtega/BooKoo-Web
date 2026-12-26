@@ -211,6 +211,7 @@ export function toExportJson(session) {
     steps: session.steps ?? null,
     ...(session.videoLog?.length ? { videoLog: session.videoLog } : {}),
     ...(session.speechLog?.length ? { speechLog: session.speechLog } : {}), // what happened to each spoken cue
+    ...(session.gaps?.length ? { gaps: session.gaps } : {}), // seconds without weight: the scale was disconnected
     ...(session.scaleLog?.length ? { scaleLog: session.scaleLog } : {}), // did the scale obey the app's commands
     points: session.points.map((p) => ({
       time: Math.round(p.t * 100) / 100,

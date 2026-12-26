@@ -38,7 +38,9 @@ const store = {
 };
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-26 · pouring screen";
+const APP_VERSION = "2026-12-26 · new app preview";
+
+const NEW_UI = new URLSearchParams(location.search).get("ui") === "new"; // the new app, on trial at its own link
 
 // ------------------------------------------------------------------ state
 const state = {
@@ -57,6 +59,8 @@ const state = {
   exp: null,             // the current dial-in experiment {id, variable, values, coffee, startedAt, done}
   expValue: null,        // the experiment value the next brew uses
   dirty: true,
+  ui: null,              // the new app (?ui=new, shell.js), when it runs on top of this page
+  brewR: null, extra: null, timer: false, // set by it for one brew: the exact recipe, what to store with the brew, no scale
 };
 
 // ------------------------------------------------------------------ BLE link
@@ -215,7 +219,7 @@ function onWeight(p) {
     state.weigh.samples.push({ at: performance.now(), g: L.grams });
     if (state.weigh.samples.length > 60) state.weigh.samples.shift();
   }
-  if (state.rec) {
+  if (state.rec && !state.timer) {
     const t = (performance.now() - state.rec.t0) / 1000 * state.rec.speed;
     if (state.rec.lostAt != null) scaleBack(t);
     state.tare?.reading(performance.now(), L.grams);
@@ -282,16 +286,17 @@ function showPreBrew() {
 
 // ------------------------------------------------------------------ the full-screen guide
 /** The new pouring screen, unless it's switched off (the box beside Start, or ?ui=old) or there is no plan to follow. */
-const usesScreen = () => $("fullGuide").checked && new URLSearchParams(location.search).get("ui") !== "old" && state.plan.length > 0;
+const usesScreen = () => !!state.ui || $("fullGuide").checked && new URLSearchParams(location.search).get("ui") !== "old" && state.plan.length > 0;
 /** What is about to be brewed, as one recipe: the loaded one if its plan wasn't edited, else the plan box and its cues. */
 function brewRecipe() {
+  if (state.brewR) return state.brewR;
   const r = activeRecipe(), plan = $("plan").value.trim(), same = r && r.plan === plan;
   return { dripper: $("dripper").value, doseG: Number($("dose").value) || null, plan, cues: state.cues, pourRateGs: state.targetRate,
     waterC: r?.waterC || null, ...(same ? { steps: r.steps, notes: r.notes } : {}) };
 }
 const screen = new BrewScreen($("brew"), (a) => SCREEN_ACTS[a]?.());
 const brewT = () => (performance.now() - state.rec.t0) / 1000 * state.rec.speed;
-const scaleLive = () => !!state.link && performance.now() - (state.live.at ?? 0) < 3000;
+const scaleLive = () => !!state.link && !state.timer && performance.now() - (state.live.at ?? 0) < 3000;
 const SCREEN_ACTS = {
   cancel: () => stopBrew(), stop: () => stopBrew(), tare: () => $("tare").onclick(), dry: () => markDry(),
   undo: () => { if (state.rec) { state.rec.dryAt = null; state.rec.liftSeen = null; $("dry").textContent = "Bed dry"; } },
@@ -299,7 +304,8 @@ const SCREEN_ACTS = {
   tones: () => { $("tones").checked = !$("tones").checked; saveSettings(); },
   page: () => { screen.hide(); updateBar(); },
   reconnect: () => $("connect").onclick(),
-  done: () => { state.bypass = null; closeScreen(); if (state.last) $("result").scrollIntoView({ block: "start" }); },
+  go: () => startCount(),
+  done: () => { state.bypass = null; closeScreen(); if (state.ui) state.ui.settle(); else if (state.last) $("result").scrollIntoView({ block: "start" }); },
 };
 $("brewBar").onclick = () => { openScreen(); };
 
@@ -317,8 +323,8 @@ function closeScreen() {
   if (history.state?.brew) { state.leaving = true; history.back(); }
 }
 addEventListener("popstate", () => {
-  if (state.leaving) { state.leaving = false; return; }
-  if (!state.screenTl) return;
+  if (state.leaving) { state.leaving = false; state.ui?.settle(); return; }
+  if (!state.screenTl || (state.ui && !screen.open)) return; // in the new app you can look around while a brew runs
   if (state.rec || state.armed) { history.pushState({ brew: true }, ""); if (!screen.open) openScreen(); screen.toast("Still brewing. Use Stop to end it."); }
   else SCREEN_ACTS.done();
 });
@@ -328,12 +334,13 @@ function updateBar() {
   if (on) $("brewBar").textContent = `Brew in progress${state.rec ? ` ${mm(Math.floor(brewT()))}` : ""} · Return`;
 }
 function paintScreen() {
-  const rec = state.rec, L = state.live, phase = state.bypass ? "bypass" : !rec ? "armed" : rec.dryAt != null ? "lift" : "brew";
+  const rec = state.rec, L = state.live, phase = state.bypass ? "bypass" : !rec ? (state.countAt ? "count" : "armed") : rec.dryAt != null ? "lift" : "brew";
   if (phase === "brew" && !state.sgNow) state.sgNow = state.sg.update(brewT(), waterG(), 0, scaleLive());
   screen.paint({ phase, out: state.sgNow, guide: state.sg, tl: state.sg.tl, kp: state.kp, t: rec ? brewT() : 0,
     grams: rec ? waterG() : 0, reading: L.grams, shift: rec ? Math.round((rec.baselineG - (state.tare?.offset || 0)) * 10) / 10 : 0,
     flow: Math.max(0, L.flowS ?? 0), live: scaleLive(), link: !!state.link, dose: rec?.dose || Number($("dose").value) || null, dryAt: rec?.dryAt,
     addG: state.bypass?.addG, warnG: state.arm?.warned ? L.grams : 0, tones: $("tones").checked, awake: $("wakeNote").classList.contains("hidden"),
+    timer: state.timer, ui: !!state.ui, count: state.countAt ? (state.countAt - performance.now()) / 1000 : null,
     camera: !$("camOn").checked ? null : cam?.recording ? "on" : "off" });
 }
 
@@ -343,7 +350,7 @@ setInterval(() => {
   updateBar();
   const t = brewT();
   if (!scaleLive()) {
-    if (state.rec.lostAt == null) { state.rec.lostAt = t; state.rec.lostG = waterG(); scaleLog(`no weight from ${mm(t)}`); }
+    if (state.rec.lostAt == null && !state.timer) { state.rec.lostAt = t; state.rec.lostG = waterG(); scaleLog(`no weight from ${mm(t)}`); }
     guideStep(t);
     if (t > MAX_BREW_S) stopBrew();
   }
@@ -361,7 +368,7 @@ function saveLive() {
   if (!state.rec || !state.screenTl) return;
   let last = -1;
   const points = state.rec.points.filter((p) => (p.t - last >= 0.5 ? ((last = p.t), true) : false)).map((p) => ({ t: +p.t.toFixed(2), g: +p.g.toFixed(2), flow: +(+p.flow).toFixed(2), ms: p.ms }));
-  store.set(LIVE_KEY, JSON.stringify({ rec: { ...state.rec, points }, sg: state.sg.save(), kp: state.kp, offset: state.tare?.offset || 0, cueIdx: state.cueIdx, cues: state.cues, plan: state.plan }));
+  store.set(LIVE_KEY, JSON.stringify({ rec: { ...state.rec, points }, sg: state.sg.save(), kp: state.kp, offset: state.tare?.offset || 0, cueIdx: state.cueIdx, cues: state.cues, plan: state.plan, timer: state.timer }));
 }
 setInterval(saveLive, 5000);
 addEventListener("pagehide", saveLive);
@@ -370,12 +377,13 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) saveL
 function restoreLive() {
   const o = loadJson(LIVE_KEY, null);
   store.del(LIVE_KEY);
-  if (!o?.rec?.points?.length || !o.sg) return;
+  if (!o?.rec || !o.sg || !(o.rec.points?.length || o.timer)) return;
   const away = (Date.now() - Date.parse(o.rec.startedAt)) / 1000 * o.rec.speed;
   const rec = { ...o.rec, t0: performance.now() - (Date.now() - Date.parse(o.rec.startedAt)) };
-  if (!(away >= 0 && away < MAX_BREW_S)) { if (rec.points.length >= 5) { state.last = rec; state.lastId = addHistory(rec).id; setStatus("The brew that was interrupted is saved in History."); } return; }
+  if (!(away >= 0 && away < MAX_BREW_S)) { if (rec.points.length >= 5 || o.timer) { state.last = rec; state.lastId = addHistory(rec).id; setStatus("The brew that was interrupted is saved in History."); } return; }
+  state.timer = !!o.timer;
   state.rec = rec; state.sg = StepGuide.load(o.sg); state.sgNow = null; state.kp = o.kp; state.screenTl = state.sg.tl; state.guide = null;
-  state.tare = new TareKeeper(); state.tare.offset = o.offset; state.live.grams = rec.points.at(-1).g + rec.baselineG - o.offset;
+  state.tare = new TareKeeper(); state.tare.offset = o.offset; state.live.grams = (rec.points.at(-1)?.g || 0) + rec.baselineG - o.offset;
   state.cueIdx = o.cueIdx; state.cues = o.cues; state.plan = o.plan; state.paceMem = {};
   toggleBrewButtons(true); keepScreenOn(true);
   openScreen(); screen.toast("The page reloaded. Your brew is still running.");
@@ -408,11 +416,18 @@ function startBrew() {
   send(CMD.timerReset);
   state.armed = true;
   state.arm = { zeroSeen: false, buf: [], warned: false, tares: [new Date().toISOString()] };
-  setStatus("Tared. Waiting for water…");
+  setStatus(state.timer ? "Timer only." : "Tared. Waiting for water…");
   toggleBrewButtons(true);
   keepScreenOn(true);
   if ($("camOn").checked) startVideo();
   if (state.sg) openScreen();
+}
+
+/** A brew without the scale: five seconds to pick up the kettle, then the clock starts. */
+function startCount() {
+  if (!state.timer || !state.armed || state.countAt) return;
+  state.countAt = performance.now() + 5000;
+  state.countT = setTimeout(() => { state.countAt = null; if (state.armed) beginRecording(false); }, 5000);
 }
 
 /**
@@ -477,7 +492,8 @@ function beginRecording(fromWater, lead = [], baselineG = 0) {
     dripper: $("dripper").value || null, recipeId: state.recipeId || null,
     doseWeighed: state.doseWeighed != null && Math.abs(state.doseWeighed - Number($("dose").value)) < 0.05,
     dripperG: Number($("dripperG").value) > 0 ? Number($("dripperG").value) : null, dryAt: null,
-    experiment: state.exp && !state.exp.done && state.expValue != null
+    ...(state.extra ? { extra: state.extra } : {}),
+    experiment: state.extra ? state.extra.experiment || null : state.exp && !state.exp.done && state.expValue != null
       ? { id: state.exp.id, variable: state.exp.variable, value: state.expValue } : null,
   };
   for (const p of lead) state.rec.points.push({ t: (p.now - t0) / 1000 * speed, g: p.g - baselineG, flow: 0, ms: null });
@@ -512,7 +528,11 @@ function timerCheckTick(ms) {
 }
 
 function stopBrew() {
-  const rec = state.rec;
+  const rec = state.rec, shown = screen.open;
+  clearTimeout(state.countT); state.countAt = null;
+  if (rec && state.ui && state.sg && rec.dryAt == null && rec.liftSeen == null && !state.sgNow?.poursDone) rec.early = brewT();
+  if (rec && state.timer) rec.timer = true;
+  state.timer = false;
   state.armed = false;
   state.rec = null;
   send(CMD.timerStop);
@@ -524,13 +544,14 @@ function stopBrew() {
   // water that goes into the server: tare, so the scale (and the big number) count it from 0
   const bypass = rec && state.sg?.tl.bypass && state.link && (rec.dryAt != null || rec.liftSeen != null) ? state.sg.tl.bypass : null;
   if (bypass && screen.open) { state.bypass = bypass; send(CMD.tare); } else closeScreen();
-  if (!rec || rec.points.length < 5) return;
+  if (!rec || (rec.points.length < 5 && !rec.timer)) { state.ui?.saved(null, shown); return; }
   if (clip) clip.then((f) => showVideo(f, rec));
   state.last = rec;
   state.lastId = addHistory(rec).id;
   showResult(rec);
   resetTaste();
   if (state.exp && !state.exp.done) { state.expValue = nextValue(state.exp, loadHistory()); saveExperiment(); applyExpValue(); renderExperiment(); }
+  state.ui?.saved(state.lastId, shown);
 }
 
 function markDry() {
@@ -626,11 +647,16 @@ function addHistory(rec) {
   entry.dripper = rec.dripper || null;
   entry.recipeId = rec.recipeId || null;
   entry.doseWeighed = !!rec.doseWeighed;
+  if (rec.extra?.guest) entry.guest = rec.extra.guest;   // someone else's coffee or kitchen: left out of your results
+  if (rec.extra?.setup) entry.setup = rec.extra.setup;   // grind, kettle and recipe name as set up
+  if (rec.early != null) entry.early = Math.round(rec.early); // stopped before the pours were done, at this second
+  if (rec.timer) entry.timer = true;
   if (rec.coffeeId) { // the first brew of a sealed bag opens it
     const list = loadCoffees(), c = list.find((x) => x.id === rec.coffeeId);
     if (c && c.status === "sealed") { c.status = "open"; c.opened = rec.startedAt.slice(0, 10); saveCoffees(list); }
   }
-  entry.summary = brewSummary(analyseBrew(rec.points, analyseOpts(rec)));
+  entry.summary = rec.timer ? { timerOnly: true, dose: rec.dose, totalTime: rec.dryAt != null ? mm(rec.dryAt) : null, totalTimeFrom: rec.dryAt != null ? "tapped" : null }
+    : brewSummary(analyseBrew(rec.points, analyseOpts(rec)));
   h.unshift(entry);
   saveHistory(h);
   renderHistory();
@@ -648,6 +674,7 @@ function updateHistory(id, patch) {
 }
 
 function renderHistory() {
+  if (state.ui) return state.ui.data(); // the new app draws its own
   renderBeans(); renderCoffeeInfo(); // ratings and best recipes per coffee follow the history
   const h = loadHistory();
   $("history").innerHTML = h.length ? h.map((b, i) => {
@@ -929,7 +956,7 @@ function render() {
     $("flow").className = state.rec && state.targetRate && f > POUR_FLOW ? rateClass(f, state.targetRate) : "";
     const rec = state.rec || state.last;
     const t = state.rec ? (performance.now() - state.rec.t0) / 1000 * state.rec.speed
-      : rec ? rec.points[rec.points.length - 1].t : 0;
+      : rec?.points.length ? rec.points[rec.points.length - 1].t : 0;
     $("time").textContent = fmtTime(t);
     renderPace(t);
     if (state.weigh) renderWeigh();
@@ -1085,6 +1112,7 @@ function drawFlowChart(rec, tNow, tMax) {
 
 // ------------------------------------------------------------------ helpers
 function setStatus(text) {
+  state.ui?.status(text);
   const b = state.live.battery;
   $("status").textContent = text + (state.link && b !== null ? ` · battery ${b}%` : "");
 }
@@ -1112,15 +1140,16 @@ function onConnected(link) {
   state.batteryWarned = false;
   $("connect").classList.add("hidden"); $("demo").classList.add("hidden");
   $("disconnect").classList.remove("hidden");
+  state.ui?.changed();
   // firmware >= 4.0.1 resets its auto-off countdown on this; older firmware ignores unknown commands
   keepAwakeTimer = setInterval(() => send(CMD.keepAwake), 60_000);
 }
 
 function onDisconnected(msg) {
   clearInterval(keepAwakeTimer);
-  const goesOn = state.rec && state.screenTl; // the full-screen guide carries on by the clock until you reconnect
+  const goesOn = (state.rec || state.timer && state.armed) && state.screenTl; // the full-screen guide carries on by the clock until you reconnect
   if (state.rec && !goesOn) stopBrew();
-  state.link = null; state.armed = false;
+  state.link = null; if (!state.timer) state.armed = false;
   if (state.screenTl && !goesOn) { state.bypass = null; closeScreen(); keepScreenOn(false); endVideo(); }
   for (const id of ["start", "tare", "reset", "smoothing", "weighBtn", "practiceStart"]) $(id).disabled = true;
   endWeigh();
@@ -1129,10 +1158,11 @@ function onDisconnected(msg) {
   $("disconnect").classList.add("hidden");
   if (!goesOn) toggleBrewButtons(false);
   setStatus(msg);
+  state.ui?.changed();
 }
 
 /** The plan the guide, the chart and the pace use: the plan box, with the waits the recipe's cues imply. */
-const activeRecipe = () => (state.recipeId ? loadRecipes().find((x) => x.id === state.recipeId) : null);
+const activeRecipe = () => state.brewR || (state.recipeId ? loadRecipes().find((x) => x.id === state.recipeId) : null);
 const effectivePlanText = () => {
   const r = activeRecipe();
   if (r?.steps?.length && r.plan === $("plan").value.trim()) return planFromSteps(r.steps); // pour windows, when the plan wasn't edited
@@ -1369,11 +1399,11 @@ function flushTaste() {
 
 /** The brew being tasted, as it would be stored, for comparing with earlier brews. */
 function currentForDiff(entry) {
-  return { ...entry, taste: readTaste() };
+  return state.ui ? entry : { ...entry, taste: readTaste() }; // the new app stores each answer as you tap
 }
 
 function previousBrew(entry, sameExperiment) {
-  const h = loadHistory().filter((b) => b.id !== entry.id && b.date < entry.date);
+  const h = loadHistory().filter((b) => b.id !== entry.id && b.date < entry.date && !b.guest);
   return sameExperiment && entry.experiment
     ? h.find((b) => b.experiment?.id === entry.experiment.id)
     : h.find((b) => b.taste);
@@ -1532,6 +1562,23 @@ function grindValue(v) {
   return s.length <= 20 && nums?.length === 1 ? nums[0].replace(",", ".") : "";
 }
 
+/** Ask the coach about one stored, tasted brew. */
+function coachEntry(entry, { changes, expWarn }, signal) {
+  const taste = entry.taste;
+  const history = loadHistory().filter((b) => b.id !== entry.id && !b.guest && (b.taste || b.coaching)).slice(0, 6).map(historyEntry);
+  const brew = { ...taste, sensory: sensoryWords(taste.sensory), dose: entry.dose, scale: entry.summary,
+    changesSinceLastBrew: describeChanges(changes || []) || "nothing recorded",
+    ...(expWarn?.length ? { experimentNotClean: describeChanges(expWarn) } : {}),
+    experiment: experimentForCoach(entry),
+    coffee: coffeeForCoach(loadCoffees().find((c) => c.id === entry.coffeeId)),
+    dripper: dripperName(entry.dripper || "v60"),
+    recipe: loadRecipes().find((r) => r.id === entry.recipeId)?.name || entry.setup?.recipeName || null,
+    ...(entry.guest ? { guestBrew: { note: "someone else's coffee or kitchen, not the brewer's usual gear", ...entry.guest } } : {}),
+    ...(entry.early != null ? { stoppedEarlyAtS: entry.early } : {}),
+    ...(entry.timer ? { note: "Timer only: the weight wasn't measured." } : {}) };
+  return coachBrew({ apiKey: store.get(KEY_KEY), profile: store.get(PROFILE_KEY), history, brew, signal });
+}
+
 async function runCoach() {
   const apiKey = store.get(KEY_KEY);
   const st = $("coachStatus");
@@ -1542,21 +1589,11 @@ async function runCoach() {
   clearTimeout(tasteTimer); tasteTimer = null;
   const entry = saveTaste();
   if (!entry) { st.textContent = "This brew isn't in the history any more."; st.classList.add("err"); return; }
-  const all = loadHistory();
-  const taste = entry.taste;
-  const history = all.filter((b) => b.id !== entry.id && (b.taste || b.coaching)).slice(0, 6).map(historyEntry);
-  const brew = { ...taste, sensory: sensoryWords(taste.sensory), dose: entry.dose, scale: entry.summary,
-    changesSinceLastBrew: describeChanges(changes || []) || "nothing recorded",
-    ...(expWarn?.length ? { experimentNotClean: describeChanges(expWarn) } : {}),
-    experiment: experimentForCoach(entry),
-    coffee: coffeeForCoach(loadCoffees().find((c) => c.id === entry.coffeeId)),
-    dripper: dripperName(entry.dripper || "v60"),
-    recipe: loadRecipes().find((r) => r.id === entry.recipeId)?.name || null };
   coachCtl = new AbortController();
   $("coachBtn").disabled = true; $("coachStop").classList.remove("hidden");
   st.textContent = "Coaching… this usually takes under a minute.";
   try {
-    const c = await coachBrew({ apiKey, profile: store.get(PROFILE_KEY), history, brew, signal: coachCtl.signal });
+    const c = await coachEntry(entry, { changes, expWarn }, coachCtl.signal);
     updateHistory(state.lastId, { coaching: c });
     st.textContent = "";
     renderCoaching(c, false);
@@ -2038,6 +2075,7 @@ function handleRecipeLink() {
 }
 
 function showImport(rs, error) {
+  if (state.ui || NEW_UI) { state.imported = { rs, error }; state.ui?.imported(); return; }
   const box = $("recipeImport"), e = escapeHtml;
   box.classList.remove("hidden");
   if (!rs) {
@@ -2153,6 +2191,24 @@ function shrinkPhoto(file, max, quality) {
   });
 }
 
+/** A new coffee from photos of its bag: Claude reads the label, the brewer checks it. say(text, isError) reports progress. */
+async function readBag(files, say) {
+  let coffee = { id: `c-${Date.now()}`, status: "sealed", addedAt: new Date().toISOString() };
+  try {
+    say("Preparing the photos…");
+    coffee.photo = `data:image/jpeg;base64,${await shrinkPhoto(files[0], 320, 0.7)}`;
+    const big = await Promise.all(files.map((f) => shrinkPhoto(f, 1568, 0.85)));
+    const apiKey = store.get(KEY_KEY);
+    if (!apiKey) say("No Claude API key yet (see Coach settings), so fill the details in by hand.");
+    else {
+      say("Claude is reading the label… (about 10–20 s)");
+      coffee = mergeLabel(coffee, await readBeanLabel({ apiKey, images: big.map((data) => ({ data })), profile: store.get(PROFILE_KEY) }));
+      say("Check the details, fix anything it misread, and save.");
+    }
+  } catch (err) { say(`${err.message} You can still fill the details in by hand.`, true); }
+  return coffee;
+}
+
 function initBeans() {
   $("beanPhotoBtn").onclick = () => $("beanPhoto").click();
   $("beanManual").onclick = () => showBeanForm({ id: `c-${Date.now()}`, status: "open", addedAt: new Date().toISOString() });
@@ -2162,25 +2218,8 @@ function initBeans() {
     if (!files.length) return;
     const st = $("beanStatus"); st.classList.remove("err");
     $("beanPhotoBtn").disabled = true;
-    let coffee = { id: `c-${Date.now()}`, status: "sealed", addedAt: new Date().toISOString() };
-    try {
-      st.textContent = "Preparing the photos…";
-      coffee.photo = `data:image/jpeg;base64,${await shrinkPhoto(files[0], 320, 0.7)}`;
-      const big = await Promise.all(files.map((f) => shrinkPhoto(f, 1568, 0.85)));
-      const apiKey = store.get(KEY_KEY);
-      if (!apiKey) {
-        st.textContent = "No Claude API key yet (see Coach settings), so fill the details in by hand.";
-      } else {
-        st.textContent = "Claude is reading the label… (about 10–20 s)";
-        const read = await readBeanLabel({ apiKey, images: big.map((data) => ({ data })), profile: store.get(PROFILE_KEY) });
-        coffee = mergeLabel(coffee, read);
-        st.textContent = "Check the details, fix anything it misread, and save.";
-      }
-    } catch (err) {
-      st.textContent = `${err.message} You can still fill the details in by hand.`; st.classList.add("err");
-    } finally {
-      $("beanPhotoBtn").disabled = false;
-    }
+    const coffee = await readBag(files, (text, bad) => { st.textContent = text; st.classList.toggle("err", !!bad); });
+    $("beanPhotoBtn").disabled = false;
     showBeanForm(coffee);
   };
   $("coffeeSel").onchange = () => {
@@ -2436,3 +2475,12 @@ $("expPanel").addEventListener("toggle", () => { if ($("expPanel").open && !stat
 renderHistory();
 restoreLive();
 requestAnimationFrame(render);
+
+// ------------------------------------------------------------------ the new app (?ui=new)
+// It has its own screens and uses this page as its engine: the scale, the recording, the stored brews and the coach.
+if (NEW_UI) {
+  import("./shell.js").then((m) => m.start({ state, $, store, screen, openScreen, startBrew, send, saveSettings, saveFile, shareFile, setCamera,
+    loadHistory, saveHistory, updateHistory, loadCoffees, saveCoffees, loadRecipes, saveRecipes, addRecipes, renderCoffeeSelect, grinderFor, grindValue,
+    brewChanges, coachEntry, readBag, saveExperiment, loadPractice, startPractice, finishPractice, startWeigh, endWeigh, primeAudio, beeper, backupAll, restoreFrom,
+    lastBackupAt, KEY_KEY, PROFILE_KEY, APP_VERSION })).catch((err) => { console.error(err); setStatus("The new app didn't load. Reload, or open the page without ?ui=new."); });
+}

@@ -79,10 +79,12 @@ export function experimentWarnings(exp, prev, cur) {
   return diffBrews(prev, cur).filter((c) => !allowed.has(c.key));
 }
 
+/** A brew that tests the value fairly: finished, on the brewer's own gear, and nothing else changed. */
+const counts = (b) => !b.guest && b.early == null && !b.experiment.off;
 /** The next value to brew: the first one with no brew yet (or the one with fewest brews). */
 export function nextValue(exp, history) {
   if (!exp?.values?.length) return null;
-  const n = (v) => history.filter((b) => b.experiment?.id === exp.id && b.experiment.value === v).length;
+  const n = (v) => history.filter((b) => b.experiment?.id === exp.id && b.experiment.value === v && counts(b)).length;
   return [...exp.values].sort((a, b) => n(a) - n(b) || exp.values.indexOf(a) - exp.values.indexOf(b))[0];
 }
 
@@ -93,7 +95,7 @@ export function nextValue(exp, history) {
 export function experimentRows(exp, history) {
   const avg = (xs) => { const v = xs.filter((x) => Number.isFinite(x)); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length * 10) / 10 : null; };
   return exp.values.map((value) => {
-    const bs = history.filter((b) => b.experiment?.id === exp.id && b.experiment.value === value);
+    const bs = history.filter((b) => b.experiment?.id === exp.id && b.experiment.value === value && counts(b));
     const sum = (b) => b.summary || {};
     const sec = (mmss) => { if (!mmss) return null; const [m, s] = String(mmss).split(":"); return Number(m) * 60 + Number(s); };
     return {

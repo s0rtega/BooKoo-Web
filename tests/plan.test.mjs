@@ -1,0 +1,72 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { suggest, coachedRecipe, recipeOf, atDose, withVariable, editorRows, rowsToRecipe, beanKind, waterOf, guidePlan } from "../plan.js";
+import { normalizeRecipe } from "../recipes.js";
+import { timelineOf } from "../steps.js";
+
+const SW = normalizeRecipe({ id: "sw", name: "Switch: Kasuya New Hybrid (2025)", dripper: "switch", doseG: 20, waterC: 90, plan: "0:10=40,0:40=120,1:15=200,2:00=300",
+  steps: [{ start: "0:00", end: "0:10", toG: 40 }, { start: "0:30", end: "0:40", toG: 120 }, { start: "1:05", end: "1:15", toG: 200 }, { start: "1:45", end: "2:00", toG: 300 }],
+  cues: [{ at: "0:00", say: "Valve open, bloom to forty" }, { at: "1:20", say: "Cool the kettle to seventy" }, { at: "1:40", say: "Close the valve" }, { at: "2:45", say: "Open the valve" }] });
+const V60 = normalizeRecipe({ id: "v", name: "My default V60, paced", dripper: "v60", doseG: 20, waterC: 93, plan: "0:10=45,1:00=150,2:00=300" });
+const honey = { id: "c1", process: "Honey" };
+const brew = (o) => ({ id: "b" + Math.random(), date: "2026-12-20", coffeeId: "c1", dripper: "v60", recipeId: "v", plan: guidePlan(V60), dose: 20, ...o });
+const base = { coffee: honey, recipes: [V60, SW], history: [] };
+
+test("suggestion order: bean match, then last used, then the coach's change, then an experiment", () => {
+  assert.equal(suggest({ ...base, dripper: "switch" }).kind, "bean");
+  assert.equal(suggest({ ...base, dripper: "v60" }).kind, "usual");
+  assert.equal(suggest({ ...base, dripper: "v60", history: [brew({})] }).kind, "last");
+  const b = brew({ coaching: { oneChange: { change: "Grind 7.8" }, nextRecipe: { plan: V60.plan, doseG: 20, grind: "7.8", waterC: 94, pourRateGs: 0, notes: "" } } });
+  const s = suggest({ ...base, dripper: "v60", history: [b] });
+  assert.deepEqual([s.kind, s.r.id, s.grind, s.waterC], ["coach", "v", "7.8", 94]);
+  assert.equal(suggest({ ...base, dripper: "v60", history: [brew({}), b] }).kind, "last", "the coach's change has been brewed: the next one waits for this cup");
+  assert.equal(suggest({ ...base, dripper: "v60", history: [brew({}), b], from: b.id }).kind, "coach");
+  const exp = { id: "x", variable: "grind", values: ["7", "8"], coffeeId: "c1", dripper: "v60", base: { recipeId: "v", dose: 20, grind: "7.6", waterC: 93 } };
+  assert.equal(suggest({ ...base, dripper: "v60", history: [b], exp }).kind, "exp");
+});
+test("guest and unfinished brews never steer the suggestion", () => {
+  for (const o of [{ guest: {} }, { early: 60 }]) assert.equal(suggest({ ...base, dripper: "v60", history: [brew(o)] }).kind, "usual");
+});
+test("an empty app still has something to brew", () => {
+  const s = suggest({ coffee: null, dripper: "kalita", recipes: [], history: [] });
+  assert.equal(waterOf(s.r), 300);
+});
+test("bean kinds, in English and Chinese", () => {
+  assert.deepEqual(["Washed", "Natural", "Anaerobic natural", "蜜处理", "水洗", "厌氧日晒"].map((process) => beanKind({ process })), ["washed", "natural", "anaerobic", "honey", "washed", "anaerobic"]);
+  assert.equal(beanKind({ process: "Washed", roastLevel: "Dark" }), "dark");
+});
+test("the coach's plan keeps the valve and kettle steps when the pours stay", () => {
+  const b = { id: "1", dripper: "switch", recipeId: "sw", plan: guidePlan(SW), dose: 20, coaching: { nextRecipe: { plan: "0:10=50,0:40=130,1:15=210,2:00=300", doseG: 20, waterC: 90 } } };
+  const t = timelineOf(coachedRecipe(b, [SW]));
+  assert.deepEqual(t.pours.map((p) => p.to), [50, 130, 210, 300]);
+  assert.deepEqual(t.items.filter((x) => x.kind === "valve").map((x) => x.to), ["closed", "open"]);
+  assert.equal(t.items.find((x) => x.kind === "water").toC, 70);
+});
+test("a brew whose recipe was deleted keeps its own plan", () => {
+  const r = recipeOf({ recipeId: "gone", plan: "0:10=50,1:00=200", dose: 15, dripper: "v60", setup: { recipeName: "Old one" } }, []);
+  assert.equal(r.name, "Old one"); assert.equal(waterOf(r), 200);
+});
+test("dose: the water follows, or stays when you keep it; the saved recipe isn't changed", () => {
+  const was = JSON.stringify(SW);
+  assert.equal(waterOf(atDose(SW, 16)), 240); assert.equal(waterOf(atDose(SW, 16, true)), 300); assert.equal(atDose(SW, 16).id, "sw");
+  assert.equal(timelineOf(atDose(SW, 16)).start.valve, "open");
+  assert.equal(JSON.stringify(SW), was);
+});
+test("bloom and pour-rate experiments change the pours", () => {
+  assert.equal(timelineOf(withVariable(SW, "bloom", "60")).pours[0].to, 60);
+  assert.equal(timelineOf(withVariable(SW, "pourRate", "4")).pours[1].rate, 4);
+});
+test("editor: rows out and back give the same steps", () => {
+  const ed = editorRows(SW), r = normalizeRecipe({ ...SW, ...rowsToRecipe(ed, "switch", SW.cues) }), a = timelineOf(SW), b = timelineOf(r);
+  const shape = (t) => [t.start, t.bypass?.addG, ...t.items.map((x) => [x.kind, x.at, x.end, x.to, x.toC])];
+  assert.deepEqual(shape(b), shape(a));
+  const by = rowsToRecipe({ ...ed, bypass: "80", rows: [...ed.rows, { kind: "swirl", at: "0:12" }] }, "switch");
+  const t = timelineOf(normalizeRecipe({ ...SW, ...by }));
+  assert.equal(t.bypass.addG, 80); assert.ok(t.items.some((x) => x.kind === "swirl" && x.at === 12));
+});
+test("editor: mistakes are explained", () => {
+  const p = (at, end, to) => ({ kind: "pour", at, end, to });
+  assert.throws(() => rowsToRecipe({ rows: [p("0:10", "0:05", 40)] }, "v60"), /1:30/);
+  assert.throws(() => rowsToRecipe({ rows: [p("0:00", "0:10", 40), p("0:30", "0:40", 30)] }, "v60"), /higher/);
+  assert.throws(() => rowsToRecipe({ rows: [p("0:00", "0:40", 40), p("0:30", "0:50", 90)] }, "v60"), /overlap/);
+});

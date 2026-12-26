@@ -64,12 +64,12 @@ export class BrewScreen {
     if (!this.open) return;
     this.v = v;
     const { tl } = v, o = v.out, hero = this.$("bsHero");
-    const ph = v.phase === "brew" ? o.phase : v.phase === "armed" && v.warnG ? "warn" : v.phase;
+    const ph = v.phase === "brew" ? o.phase : v.phase === "armed" && v.warnG && !v.timer ? "warn" : v.phase;
     this.ph = ph;
     const reading = v.reading == null ? "–" : v.reading.toFixed(1), pouring = v.live && (ph === "pour" || ph === "stop" || ph === "bypass");
     this.set("bsClk", ph === "drain" || ph === "bypass" ? "" : mm(Math.floor(v.t))); // draining: the one clock is the big number
     // the weight is the big number while pouring; otherwise it stays in the corner
-    this.html("bsRight", !v.live && ph !== "armed" ? (v.link ? "<small>no signal from the scale</small>" : `<button class="btn" data-bs="reconnect">Reconnect scale</button>`)
+    this.html("bsRight", v.timer ? "<small>timer only</small>" : !v.live && ph !== "armed" ? (v.link ? "<small>no signal from the scale</small>" : `<button class="btn" data-bs="reconnect">Reconnect scale</button>`)
       : pouring ? (ph === "bypass" ? "" : `<small>Pour ${o.item.i + 1} of ${tl.pours.length}</small>`) : `${reading} g`);
     this.drawChips();
     this.drawTimeline();
@@ -77,7 +77,7 @@ export class BrewScreen {
     const key = [ph, v.live, v.shift, v.awake, ph === "warn" ? Math.round(v.warnG) : 0, ...b].join();
     if (key !== this.key) { // the picture is rebuilt only when it changes, so nothing moves under a finger
       this.key = key;
-      hero.className = `hero ${ph === "bypass" ? "pour" : ph === "lift" ? "action" : ph === "stop" ? (o.over ? "over" : "pour") : ph}`;
+      hero.className = `hero ${ph === "count" ? "ready" : ph === "bypass" ? "pour" : ph === "lift" ? "action" : ph === "stop" ? (o.over ? "over" : "pour") : ph}`;
       hero.innerHTML = this[`hero_${ph}`](o);
       this.set("bsSay", hero.querySelector(".verb")?.textContent || "");
       this.drawControls(); this.fitText();
@@ -90,7 +90,8 @@ export class BrewScreen {
   numbers(ph, o, reading) {
     const v = this.v, big = this.$("bsBig"); if (!big) return;
     const s = (n) => (n >= 60 ? mm(Math.ceil(n)) : String(Math.max(0, Math.ceil(n))));
-    if (v.live && (ph === "pour" || ph === "stop" || ph === "bypass")) this.set("bsBig", reading);
+    if (ph === "count") this.set("bsBig", String(Math.max(1, Math.ceil(v.count))));
+    else if (v.live && (ph === "pour" || ph === "stop" || ph === "bypass")) this.set("bsBig", reading);
     else if (ph === "pour") this.set("bsBig", s(o.count));
     else if (ph === "drain") this.set("bsBig", mm(Math.floor(v.t)));
     else if (o?.count != null) { this.set("bsBig", s(o.count)); this.set("bsUnit", o.count >= 60 ? "minutes to go" : ph === "action" ? "seconds left" : "seconds to go"); }
@@ -107,7 +108,7 @@ export class BrewScreen {
     if (ph === "bypass") this.$("bsFill").style.width = `${Math.max(0, Math.min(100, (v.reading ?? 0) / v.addG * 100))}%`;
   }
   drawChips() {
-    const v = this.v, armed = v.phase === "armed", o = v.out, st = v.tl.start;
+    const v = this.v, armed = v.phase === "armed" || v.phase === "count", o = v.out, st = v.tl.start;
     const valve = armed ? st.valve : o.valve, tc = armed ? st.waterC : o.waterC, cools = v.tl.items.some((x) => x.kind === "water");
     const fresh = (k) => (!armed && v.t - o.changed[k] < 8 ? " new" : "");
     const cam = v.camera && !valve ? `<div>${I(IC.cam)}<span>${v.camera === "on" ? "Recording" : armed ? "Camera" : "No video"}</span></div>` : "";
@@ -125,7 +126,7 @@ export class BrewScreen {
     this.$("bsNow").style.left = `${Math.min(100, v.t / end * 100)}%`;
   }
   drawNext(ph, o) {
-    const v = this.v, tl = v.tl, armed = v.phase === "armed";
+    const v = this.v, tl = v.tl, armed = v.phase === "armed" || v.phase === "count";
     const up = armed ? tl.items[0] : v.phase !== "brew" ? null : ph === "stop" ? tl.items.find((x) => x.n > o.item.n && !(x.kind === "pour" && x.i < v.guide.p)) : o.next;
     const row = (t, k, to, text) => `<span class="k">${armed ? "First" : "Then"}</span>${t == null ? "" : `<span class="num">${mm(t)}</span>`}${I(k === "valve" ? V[to] : IC[k] || IC.note, 28)}<span>${text}</span>`;
     this.html("bsNext", up ? row(armed ? up.at : Math.max(up.at + this.lateFor(up), v.t + (ph === "action" ? o.count : 0)), up.kind, up.to, this.stepText(up))
@@ -136,6 +137,8 @@ export class BrewScreen {
     const b = (a, text, cls = "") => `<button class="btn ${cls}" data-bs="${a}">${text}</button>`;
     const html = this.conf ? b("keep", "Keep brewing", "pri grow") + b("stop", "End and save", "danger")
       : ph === "warn" ? b("tare", "Tare", "pri grow") + b("cancel", "Cancel")
+      : ph === "count" ? b("cancel", "Cancel", "grow")
+      : ph === "armed" && v.timer ? b("cancel", "Cancel") + b("go", "Start and pour", "pri grow")
       : ph === "armed" ? b("cancel", "Cancel") + b("tare", "Tare", "grow")
       : ph === "lift" ? b("undo", "Undo, still brewing", "grow") + b("stop", "Finish")
       : ph === "bypass" ? b("done", "Done", "pri grow")
@@ -149,7 +152,7 @@ export class BrewScreen {
       ${v.live ? row("tare", "Tare the scale", "Your water count carries on. The targets change to match the scale.") : ""}
       ${v.live && this.ph === "pour" ? row("skip", "Skip the rest of this pour", "Moves on to the next step.") : ""}
       ${row("tones", `Tones: ${v.tones ? "on" : "off"}`, v.tones ? "Tap to switch them off." : "Tap to switch them on.")}
-      ${row("page", "Show the full page", "Charts and all the old buttons. The brew keeps running.")}
+      ${v.ui ? row("page", "Look around the app", "The brew keeps running. A bar at the top brings you back.") : row("page", "Show the full page", "Charts and all the old buttons. The brew keeps running.")}
       <button class="btn" data-bs="less">Close</button></div>`);
   }
   /** One calm line on the waiting screen: grams over, a pour that ran late, or one that stopped short. */
@@ -161,7 +164,9 @@ export class BrewScreen {
     if (o.moved) out.push(two ? `${o.moved} s late, later steps moved.` : `${o.moved} s late: the later steps moved with you.`);
     return out.length ? `<div class="sub">${out.join("<br>")}</div>` : "";
   }
-  hero_armed() { return `<div class="verb">Pour when you're ready</div><div class="det">The clock starts with the water.<br>Hands off the scale until then.</div>${this.v.awake ? "" : `<div class="sub">This browser can't keep the screen on: set Auto-Lock to 5 minutes or Never.</div>`}`; }
+  hero_count() { return `<div class="verb">Get ready to pour</div>${BIG("seconds to go", `First: pour to ${this.v.tl.pours[0].to} g`)}`; }
+  hero_armed() { if (this.v.timer) return `<div class="verb">Set your scale to 0</div><div class="det">Coffee in, dripper on, scale at 0. Start gives you 5 seconds.</div>`;
+    return `<div class="verb">Pour when you're ready</div><div class="det">The clock starts with the water.<br>Hands off the scale until then.</div>${this.v.awake ? "" : `<div class="sub">This browser can't keep the screen on: set Auto-Lock to 5 minutes or Never.</div>`}`; }
   hero_warn() { return `<div class="verb">Tare before you pour</div><div class="det">The scale reads ${this.v.warnG.toFixed(1)} g. That looks like your coffee, added after the tare.</div>`; }
   hero_pour(o) {
     const v = this.v, x = o.item, b = o.band || o.soon, first = !x.i && v.tl.pours.length > 1;
@@ -187,7 +192,7 @@ export class BrewScreen {
     const v = this.v;
     return `<div class="verb">Let it drain</div>${BIG("brew time", `Surface matte, no shine? Tap Bed dry.${v.tl.dryBy ? ` Usually about ${mm(v.tl.dryBy)}.` : ""}`)}${this.overAll() > 15 ? `<div class="sub">${Math.round(this.overAll())} g over: a weaker cup, ${this.ratio()}.</div>` : ""}`;
   }
-  hero_lift() { return `${icon("end")}<div class="verb">Lift the dripper off</div><div class="det">Dry at ${mm(this.v.dryAt)}. ${this.v.tl.bypass ? "Leave the server on the scale." : this.v.live ? "The recording stops by itself." : "Then tap Finish."}</div>`; }
+  hero_lift() { return `${icon("end")}<div class="verb">Lift the dripper off</div><div class="det">Dry at ${mm(this.v.dryAt)}. ${this.v.tl.bypass ? (this.v.timer ? `Add ${this.v.tl.bypass.addG} g of hot water to the server, stir, then tap Finish.` : "Leave the server on the scale.") : this.v.live ? "The recording stops by itself." : "Then tap Finish."}</div>`; }
   hero_bypass() { return `<div class="verb">Water into the server</div>${BIG(`<span class="target">to ${this.v.addG} g</span>`)}<div class="bar"><i id="bsFill"></i></div><div class="det">Hot water from the kettle, then stir. The brew is saved.</div>`; }
   /** Larger text or a small window: drop the timeline first, then the Then row, then the detail lines. Never the instruction. */
   fitText() {

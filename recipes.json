@@ -720,6 +720,56 @@
    "source": "thecoffeeshop.jp"
   },
   {
+   "key": "v60/hedrick-one-and-done",
+   "name": "V60 01 / Alpha: Hedrick One and Done",
+   "dripper": "v60",
+   "plan": "0:10=45,0:40=90,1:13=225",
+   "doseG": 15,
+   "waterC": 93,
+   "grind": "medium-fine; K-Ultra ~7.0 (est.)",
+   "grindKU": "7.0",
+   "pourRateGs": 10,
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "Bloom, pour to 45"
+    },
+    {
+     "at": "0:30",
+     "say": "Second bloom, pour to 90"
+    },
+    {
+     "at": "1:00",
+     "say": "One fast pour to 225"
+    }
+   ],
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:10",
+     "toG": 45,
+     "rateGs": 4.5,
+     "where": "wet everything"
+    },
+    {
+     "start": "0:30",
+     "end": "0:40",
+     "toG": 90,
+     "rateGs": 4.5,
+     "where": "wet everything"
+    },
+    {
+     "start": "1:00",
+     "end": "1:13",
+     "toG": 225,
+     "rateGs": 10,
+     "where": "centre, one fast pour"
+    }
+   ],
+   "notes": "Two blooms, then all the rest in one quick pour. Written for the 01 size V60. Set the grind so the bed is dry between 2:00 and 2:30: later, go coarser; earlier, go finer. The source gives 90-96 C; 93 C, the K-Ultra number and the bloom pour times are our estimates. In a Hario Alpha, press the wet paper flat against the wall first. The Alpha tip is ours, not Hedrick's.",
+   "source": "Lance Hedrick, via pourist.app"
+  },
+  {
    "key": "v60/hoffmann-style",
    "name": "Hoffmann-style V60",
    "dripper": "v60",

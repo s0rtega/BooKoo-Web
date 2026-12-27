@@ -31,6 +31,8 @@ const RANK = {
   medium: [["kalita", "Even and forgiving, and it suits rounder flavours."], ["v60", "Equal pours at a lower temperature keep it sweet."], ["switch", "A cool first steep is gentle on this roast."], ["alpha", "A quick brew limits bitterness."]],
   dark: [["v60", "Cooler water and a short brew limit bitterness."], ["switch", "A cool, still steep keeps harshness down."], ["kalita", "Few, slow pours limit bitterness."]],
 };
+/** The process isn't known: close together, so variety and origin decide. */
+const ANY = [["v60", "Clear and bright. Add the process for a better match."], ["alpha", "Clear, with a little more body. Add the process for a better match."], ["kalita", "Even, round and forgiving. Add the process for a better match."], ["switch", "A still, gentle steep. Add the process for a better match."]];
 export function beanKind(c) {
   const p = `${c?.process || ""}`.toLowerCase(), r = `${c?.roastLevel || ""}`.toLowerCase();
   if (/dark|深/.test(r)) return "dark";
@@ -43,31 +45,78 @@ export function beanKind(c) {
 }
 /** A Kalita recipe written for the size you don't have doesn't fit. */
 const kalitaOk = (r, size) => !size || !/Kalita 1[58]5/.test(r.name) || r.name.includes(size);
-export function fitRecipe(c, dripper, recipes, { kalita = "" } = {}) {
-  const fit = FIT[beanKind(c)]?.[dripper] || [], waterC = fit.find((x) => typeof x === "number");
-  for (const re of fit) {
-    const r = re instanceof RegExp && recipes.find((x) => onDripper(x, dripper) && re.test(x.name) && !/\(adapted\)$/.test(x.name) && kalitaOk(x, kalita));
-    if (r) return { ...r, dripper, waterC: waterC || r.waterC };
+/** published: the app's own recipe feed, for a match that isn't in the library yet (it then has no id, but a key). */
+export function fitRecipe(c, dripper, recipes, { kalita = "", published = [] } = {}) {
+  const fit = FIT[beanKind(c)]?.[dripper] || [], res = fit.filter((x) => x instanceof RegExp), general = fit === MINE || fit.some((x) => typeof x === "number") || res.includes(FLAT);
+  for (const list of [recipes, published]) for (const re of res) {
+    const r = list.find((x) => onDripper(x, dripper) && re.test(x.name) && !/\(adapted\)$/.test(x.name) && kalitaOk(x, kalita));
+    if (!r) continue;
+    const base = fit.find((x) => typeof x === "number") || r.waterC;
+    return { ...r, dripper, waterC: general && base ? base + beanTraits(c).heat : base }; // a recipe written for this bean keeps its author's temperature
   }
   return null;
 }
 
+// How far from the equator a country grows its coffee: 0 is within 5 degrees, 2 is beyond 15. World Coffee Research counts coffee as
+// high-grown above 1600, 1300 and 1000 m in those bands.
+const NEAR = /kenya|rwanda|burundi|uganda|ecuador|colombia|sumatra|indonesia|肯尼亚|卢旺达|布隆迪|乌干达|厄瓜多尔|哥伦比亚|印尼|印度尼西亚|苏门答腊/i,
+  FAR = /china|yunnan|hainan|taiwan|brazil|brasil|mexico|hawaii|jamaica|dominican|cuba|haiti|nepal|thailand|myanmar|laos|中国|云南|海南|台湾|巴西|墨西哥|夏威夷|牙买加|多米尼加|古巴|尼泊尔|泰国|缅甸|老挝/i;
+/** Metres from "1,900–2,100 masl", "1931-2040", "1600+" or "5,900 ft": the middle of the range, or null. */
+export function altitudeM(text) {
+  const t = String(text ?? "").replace(/(\d)[,.](\d{3})(?!\d)/g, "$1$2"), feet = /\bft\b|feet|英尺/i.test(t);
+  const n = (t.match(/\d{3,5}/g) || []).map((x) => Number(x) * (feet ? 0.3048 : 1)).filter((x) => x >= 300 && x <= 3000).slice(0, 2);
+  return n.length ? Math.round(n.reduce((x, y) => x + y, 0) / n.length) : null;
+}
+// Small nudges to the dripper order, first match only. General knowledge about how these coffees tend to taste, not a rule for every bag.
+const VARIETY = [
+  [/gesh?a|geisha|瑰夏|sidra|西德拉|sudan rume|苏丹如美|pink bourbon|粉红?波旁/i, { v60: 1, alpha: 0.5 }, "A delicate, floral variety. A clear, fast dripper shows it best."],
+  [/\b74\d{3}\b|heirloom|landrace|原生种|kurume|库鲁美|\bdega\b|wolisho/i, { v60: 0.5, alpha: 0.25 }, "Ethiopian varieties tend to be floral and light. A clear dripper suits them."],
+  [/\bsl ?-?(28|34)\b/i, { v60: 0.5, alpha: 0.25 }, "SL28 and SL34 are known for bright, juicy acidity, which a clear dripper shows."],
+  [/pacamara|帕卡[玛马]拉|maragog|象豆/i, { kalita: 0.5, switch: 0.5 }, "Very large beans can grind unevenly. A flat bed or a steep evens that out."],
+  [/catimor|卡[蒂帝]姆|castillo|卡斯蒂|sarchimor|ruiru|batian|robusta|罗布斯塔/i, { switch: 0.5 }, "This variety can taste a little herbal. A still steep is gentler on it."],
+  [/bourbon|波旁|caturra|卡杜拉|catua[ií]|卡杜艾|pacas|帕卡斯|typica|铁皮卡|mundo novo/i, { kalita: 0.5 }, "A balanced, sweet variety, which also suits a rounder cup."],
+];
+const ORIGIN = [
+  [/ethiopia|kenya|rwanda|burundi|panama|埃塞|肯尼亚|卢旺达|布隆迪|巴拿马/i, { v60: 0.5, alpha: 0.25 }, "This origin is often bright and aromatic, which a clear dripper shows."],
+  [/brazil|brasil|sumatra|sulawesi|indonesia|\bindia\b|巴西|苏门答腊|苏拉威西|印尼|印度/i, { kalita: 1, switch: 0.5 }, "This origin is often low in acidity and round, which suits the Kalita or a steep."],
+];
+/** What variety, origin and altitude say: nudges per dripper, degrees for a general recipe, and the notes behind them. Nothing for dark roasts. */
+export function beanTraits(c) {
+  const out = { nudge: {}, heat: 0, notes: [] }; if (!c || beanKind(c) === "dark") return out;
+  const place = `${c.country || ""} ${c.region || ""}`.trim() || c.name || "", variety = c.variety || String(c.name || "").replace(/gesha village|瑰夏村/gi, "");
+  for (const [list, text, what] of [[VARIETY, variety, "Variety"], [ORIGIN, place, "Origin"]]) {
+    const hit = list.find(([re]) => re.test(text)); if (!hit) continue;
+    for (const [d, n] of Object.entries(hit[1])) out.nudge[d] = (out.nudge[d] || 0) + n;
+    out.notes.push({ what, text: hit[2] });
+  }
+  const m = altitudeM(c.altitude);
+  if (m) {
+    const high = [1600, 1300, 1000][FAR.test(place) ? 2 : NEAR.test(place) ? 0 : 1];
+    if (m > high) { out.heat = 1; out.notes.push({ what: "Altitude", text: `High-grown for where it comes from, so the beans are dense. General recipes start 1 °C hotter.` }); }
+    else if (m < high - 400) { out.heat = -2; out.notes.push({ what: "Altitude", text: `Low-grown for where it comes from, so the beans are softer. General recipes start 2 °C cooler.` }); }
+  }
+  return out;
+}
+
 /**
- * Your drippers for this coffee, best first: [{ dripper, why, own }]. It starts from the bean (process and roast), then your ratings move it:
- * this coffee's own cups count most, then two or more cups of the same kind of coffee, and a dry or bitter last cup favours a still steep.
- * Empty when there is nothing to go on.
+ * Your drippers for this coffee, best first: [{ dripper, why, own }]. It starts from the bean (process and roast), variety and origin nudge it, then
+ * your ratings move it: this coffee's own cups count most, then two or more cups of the same kind of coffee, and a dry or bitter last cup favours a
+ * still steep. hasFit(dripper): is there a recipe for this kind of coffee? Without one it drops, and says so. Empty when there is nothing to go on.
  */
-export function recommend({ coffee, history, drippers = ["v60", "switch", "kalita", "alpha"], kindOf = () => "" }) {
-  const kind = beanKind(coffee), rank = RANK[kind] || [], rated = history.filter((b) => good(b) && b.taste?.rating > 0), mine = rated.filter((b) => b.coffeeId === coffee?.id);
+export function recommend({ coffee, history, drippers = ["v60", "switch", "kalita", "alpha"], kindOf = () => "", hasFit = () => true }) {
+  const kind = beanKind(coffee), traits = beanTraits(coffee), rated = history.filter((b) => good(b) && b.taste?.rating > 0), mine = rated.filter((b) => b.coffeeId === coffee?.id);
+  const rank = RANK[kind] || (traits.notes.some((x) => x.what !== "Altitude") ? ANY : []);
   if (!coffee || (!rank.length && !mine.length)) return [];
   const last = mine[0], harsh = last && (last.dripper || "v60") !== "switch" && last.taste.rating < 8 && (last.taste.sensory?.dryness >= 4 || last.taste.sensory?.balance >= 2);
   return drippers.map((d) => {
     const i = rank.findIndex(([k]) => k === d), on = (l) => l.filter((b) => (b.dripper || "v60") === d).map((b) => b.taste.rating);
-    let score = i < 0 ? -1 : 3 - i, why = i < 0 ? "" : rank[i][1], own = null;
+    let score = i < 0 ? -1 : (rank === ANY ? 1 - i / 4 : 3 - i) + (traits.nudge[d] || 0), why = i < 0 ? "" : rank[i][1], own = null;
     const here = on(mine), alike = kind ? on(rated.filter((b) => b.coffeeId !== coffee.id && kindOf(b) === kind)) : [];
     if (alike.length > 1) { const a = alike.reduce((x, y) => x + y, 0) / alike.length; score += a - 7; if (a >= 7.5) why = `Your other ${kind} coffees average ${a.toFixed(1)}/10 on it.`; }
     if (harsh && d === "switch") { score += 1.5; why = `Your last cup was ${last.taste.sensory.dryness >= 4 ? "dry" : "bitter"}. A still steep is gentler.`; }
-    if (here.length) { own = Math.max(...here); score += (own - 7) * 1.5; if (own >= 7) why = `Your best cup of this coffee on it: ${own}/10.`; else why = `Your best cup on it so far: ${own}/10.`; }
+    if (kind && i >= 0 && !hasFit(d)) { score -= 2; why = `No recipe for ${kind} coffee on it yet, so this is a general one.`; }
+    // a cup you liked is proof; a dripper you haven't tried is only a guess
+    if (here.length) { own = Math.max(...here); score += (own - 7) * 1.5 + (own >= 7 ? 1 : 0); why = own >= 7 ? `Your best cup of this coffee on it: ${own}/10.` : `Your best cup on it so far: ${own}/10.`; }
     return { dripper: d, why, own, score };
   }).filter((x) => x.why).sort((x, y) => y.score - x.score);
 }
@@ -100,7 +149,7 @@ export function coachedRecipe(b, recipes) {
  * An experiment first, then the coach's change from the latest brew, then what you last used, then a match for the bean, then your usual.
  * from: the id of the brew whose coaching you asked to use.
  */
-export function suggest({ coffee, dripper, recipes, history, exp = null, expValue = null, kalita = "", from = null, grindOf = () => "" }) {
+export function suggest({ coffee, dripper, recipes, history, exp = null, expValue = null, kalita = "", published = [], from = null, grindOf = () => "" }) {
   const mine = history.filter((b) => (coffee ? b.coffeeId === coffee.id : !b.coffeeId) && (b.dripper || "v60") === dripper && good(b));
   if (exp && !exp.done && coffee && exp.coffeeId === coffee.id && (!exp.dripper || exp.dripper === dripper)) {
     const base = exp.base && recipes.find((r) => r.id === exp.base.recipeId), last = mine.find((b) => b.experiment?.id === exp.id) || mine[0];
@@ -112,7 +161,7 @@ export function suggest({ coffee, dripper, recipes, history, exp = null, expValu
     const r = coachedRecipe(b, recipes);
     if (r) return { kind: "coach", r, dose: r.doseG, grind: b.coaching.nextRecipe.grind || "", waterC: r.waterC, why: b.coaching.oneChange?.change || "", from: b };
   }
-  const fit = fitRecipe(coffee, dripper, recipes, { kalita });
+  const fit = fitRecipe(coffee, dripper, recipes, { kalita, published });
   if (b) { const r = recipeOf(b, recipes); return { kind: "last", r, dose: b.dose || r.doseG, grind: grindOf(b), waterC: b.taste?.waterC || b.setup?.waterC || r.waterC, from: b, fit }; }
   if (fit) return { kind: "bean", r: fit, fit };
   const list = recipes.filter((r) => onDripper(r, dripper) && kalitaOk(r, kalita)).map((r) => (r.dripper === dripper ? r : { ...r, dripper }));

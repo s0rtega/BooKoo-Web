@@ -53,6 +53,7 @@ body.ui > main { position: fixed; left: -300vw; top: 0; width: 600px; height: 40
 #ui .li .s { display:block; color:var(--muted); font-size:0.9375rem; line-height:1.35; margin-top:2px }
 #ui .li .r { font-variant-numeric:tabular-nums; font-weight:700; white-space:nowrap }
 #ui [hidden] { display:none !important }
+#ui .traits { margin:6px 0 10px; padding-left:18px; line-height:1.4 } #ui .traits li { margin:4px 0 }
 #ui .match { width:100%; display:flex; align-items:center; gap:12px; text-align:left; margin:0 0 14px; padding:12px 14px; height:auto; font-weight:400 }
 #ui .match>span { flex:1 } #ui .match b { display:block } #ui .match .s { display:block; color:var(--muted); font-size:0.9375rem; line-height:1.35; margin-top:2px }
 #ui .seg { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:4px; background:var(--sunk); border-radius:14px; padding:4px }

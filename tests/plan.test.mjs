@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { suggest, coachedRecipe, recipeOf, atDose, withVariable, editorRows, rowsToRecipe, beanKind, waterOf, guidePlan, feedNews, recommend } from "../plan.js";
+import { suggest, coachedRecipe, recipeOf, atDose, withVariable, editorRows, rowsToRecipe, beanKind, waterOf, guidePlan, feedNews, recommend, beanTraits, altitudeM } from "../plan.js";
 import { normalizeRecipe, onDripper, dripperKey } from "../recipes.js";
 import { timelineOf } from "../steps.js";
 
@@ -111,4 +111,26 @@ test("best dripper: from the bean, then your own ratings", () => {
   assert.equal(top(W, [cup("w", "v60", 2, {}, { guest: {} }), cup("w", "v60", 2, {}, { early: 50 })])[0], "v60", "guest and stopped brews don't count");
   assert.equal(top(W, [cup("x", "kalita", 9), cup("x", "kalita", 9), cup("x", "kalita", 10)], { kindOf: () => "washed" })[0], "kalita", "what works for similar coffees counts");
   assert.equal(top(N, [], { drippers: ["v60", "kalita"] })[0], "v60"); assert.deepEqual(top({ id: "q" }), []); assert.deepEqual(top(null), []);
+});
+
+test("a match missing from the library comes from the published recipes, never a general one in disguise", () => {
+  const N = { id: "n", process: "Natural" }, valve = feed.filter((r) => /safety valve/.test(r.name)), o = { coffee: N, dripper: "switch", recipes: valve, history: [] };
+  const s = suggest({ ...o, published: feed }); assert.equal(s.kind, "bean"); assert.match(s.r.name, /Boen/); assert.equal(s.r.waterC, 96, "the author's temperature stays");
+  assert.match(suggest(o).r.name, /safety valve/);
+  const r = recommend({ coffee: N, history: [], hasFit: (d) => d !== "switch" }); assert.equal(r[0].dripper, "v60"); assert.match(r.find((x) => x.dripper === "switch").why, /general/);
+});
+test("altitude: any way a label prints it, and high depends on the distance from the equator", () => {
+  assert.deepEqual(["1,900–2,100 masl", "1931-2040", "1600+", "1.900 m", "5,900 ft", "", null, "high"].map(altitudeM), [2000, 1986, 1600, 1900, 1798, null, null, null]);
+  const heat = (country, altitude, o = {}) => beanTraits({ process: "Washed", country, altitude, ...o }).heat;
+  assert.deepEqual([heat("Kenya", "1500"), heat("Honduras", "1500-1650"), heat("China", "1500"), heat("中国 云南", "1100"), heat("Kenya", "1100"), heat("Kenya", "1900", { roastLevel: "dark" })], [0, 1, 1, 1, -2, 0]);
+  assert.equal(suggest({ coffee: { id: "c", process: "Washed", country: "Honduras", altitude: "1600" }, dripper: "alpha", recipes: feed, history: [] }).r.waterC, 95);
+});
+test("variety and origin nudge the order, and a cup you liked counts more than an untried dripper", () => {
+  const top = (c, history = []) => recommend({ coffee: { id: "c", ...c }, history }).map((x) => x.dripper), seven = [{ coffeeId: "c", dripper: "v60", taste: { rating: 7 } }];
+  assert.equal(top({ process: "Natural", country: "Colombia" })[0], "switch");
+  assert.equal(top({ process: "Natural", country: "Ethiopia", variety: "Gesha 1931" })[0], "v60");
+  assert.equal(top({ process: "Honey", variety: "Pacamara", country: "Ecuador" })[0], "switch");
+  assert.equal(top({ process: "Natural", country: "Colombia" }, seven)[0], "v60", "a tie goes to what you've brewed");
+  assert.equal(top({ country: "Brazil" })[0], "kalita"); assert.equal(top({ variety: "瑰夏" })[0], "v60"); assert.deepEqual(top({ altitude: "1900" }), []);
+  assert.deepEqual(beanTraits({ name: "Gesha Village 74110", process: "Natural" }).notes.map((x) => x.text.slice(0, 9)), ["Ethiopian"]);
 });

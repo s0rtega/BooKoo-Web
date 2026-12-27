@@ -749,6 +749,133 @@
    "source": "PouroverCoach knowledge base"
   },
   {
+   "key": "v60/kasuya-10-pour",
+   "name": "V60: Kasuya 10-pour, super coarse (2026)",
+   "dripper": "v60",
+   "plan": "0:06=30,0:36=60,0:51=90,1:06=120,1:21=150,1:36=180,1:51=210,2:06=240,2:21=270,2:36=300",
+   "doseG": 20,
+   "waterC": 96,
+   "grind": "C40 40 clicks; K-Ultra ~10.0 (est.)",
+   "grindKU": "10.0",
+   "pourRateGs": 5,
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "Bloom, pour to 30"
+    },
+    {
+     "at": "0:30",
+     "say": "Pour to 60"
+    },
+    {
+     "at": "0:45",
+     "say": "Pour to 90"
+    },
+    {
+     "at": "1:00",
+     "say": "Pour to 120"
+    },
+    {
+     "at": "1:15",
+     "say": "Pour to 150"
+    },
+    {
+     "at": "1:30",
+     "say": "Pour to 180"
+    },
+    {
+     "at": "1:45",
+     "say": "Pour to 210"
+    },
+    {
+     "at": "2:00",
+     "say": "Pour to 240"
+    },
+    {
+     "at": "2:15",
+     "say": "Pour to 270"
+    },
+    {
+     "at": "2:30",
+     "say": "Pour to 300"
+    }
+   ],
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:06",
+     "toG": 30,
+     "rateGs": 5,
+     "where": "spiral, wet everything"
+    },
+    {
+     "start": "0:30",
+     "end": "0:36",
+     "toG": 60,
+     "rateGs": 5,
+     "where": "centre"
+    },
+    {
+     "start": "0:45",
+     "end": "0:51",
+     "toG": 90,
+     "rateGs": 5,
+     "where": "centre"
+    },
+    {
+     "start": "1:00",
+     "end": "1:06",
+     "toG": 120,
+     "rateGs": 5,
+     "where": "centre"
+    },
+    {
+     "start": "1:15",
+     "end": "1:21",
+     "toG": 150,
+     "rateGs": 5,
+     "where": "centre"
+    },
+    {
+     "start": "1:30",
+     "end": "1:36",
+     "toG": 180,
+     "rateGs": 5,
+     "where": "centre"
+    },
+    {
+     "start": "1:45",
+     "end": "1:51",
+     "toG": 210,
+     "rateGs": 5,
+     "where": "centre"
+    },
+    {
+     "start": "2:00",
+     "end": "2:06",
+     "toG": 240,
+     "rateGs": 5,
+     "where": "centre"
+    },
+    {
+     "start": "2:15",
+     "end": "2:21",
+     "toG": 270,
+     "rateGs": 5,
+     "where": "centre"
+    },
+    {
+     "start": "2:30",
+     "end": "2:36",
+     "toG": 300,
+     "rateGs": 5,
+     "where": "centre"
+    }
+   ],
+   "notes": "Ten 30 g pours, one every 15 seconds after the bloom. Very coarse and hot, for body and sweetness. Light roasts, not dark. Let the last pour almost drain before the next. Done by about 3:30: past 4:10 go coarser, before 2:50 go finer. Weak cup: a little finer. The K-Ultra number is our estimate, so go by time and taste. A standard V60 or the V60 Neo works; 7 to 10 pours is fine. In one tester's comparison a two-pour brew had more body and this one was brighter.",
+   "source": "Tetsu Kasuya video 2026, from 5 write-ups"
+  },
+  {
    "key": "v60/kasuya-4-6",
    "name": "4:6 method (Tetsu Kasuya)",
    "dripper": "v60",

@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { suggest, coachedRecipe, recipeOf, atDose, withVariable, editorRows, rowsToRecipe, beanKind, waterOf, guidePlan, feedNews } from "../plan.js";
-import { normalizeRecipe } from "../recipes.js";
+import { readFileSync } from "node:fs";
+import { suggest, coachedRecipe, recipeOf, atDose, withVariable, editorRows, rowsToRecipe, beanKind, waterOf, guidePlan, feedNews, recommend } from "../plan.js";
+import { normalizeRecipe, onDripper, dripperKey } from "../recipes.js";
 import { timelineOf } from "../steps.js";
 
 const SW = normalizeRecipe({ id: "sw", name: "Switch: Kasuya New Hybrid (2025)", dripper: "switch", doseG: 20, waterC: 90, plan: "0:10=40,0:40=120,1:15=200,2:00=300",
@@ -82,4 +83,32 @@ test("the published file is one the app can read", async () => {
   assert.ok(recipes.length > 0);
   assert.equal(new Set(recipes.map((r) => r.key)).size, recipes.length);
   for (const r of recipes) { const n = normalizeRecipe(r); assert.equal(n.name, r.name); assert.equal(n.steps?.length || 0, r.steps?.length || 0, r.name); assert.ok(waterOf(n) > 0); }
+});
+
+const feed = JSON.parse(readFileSync(new URL("../recipes.json", import.meta.url))).recipes.map((r) => normalizeRecipe({ ...r, id: r.key }));
+test("every kind of bean has a published recipe on every dripper, except dark on the Alpha", () => {
+  for (const [bean, c] of Object.entries({ washed: { process: "Washed" }, natural: { process: "Natural" }, honey: { process: "Honey" }, anaerobic: { process: "Anaerobic natural" }, medium: { roastLevel: "medium" }, dark: { roastLevel: "dark" } }))
+    for (const dripper of ["v60", "switch", "kalita", "alpha"]) {
+      const s = suggest({ coffee: { id: "c", ...c }, dripper, recipes: feed, history: [], kalita: "185" });
+      assert.equal(s.r.dripper, dripper);
+      assert.equal(s.kind, bean === "dark" && dripper === "alpha" ? "usual" : "bean", `${bean} on ${dripper}`);
+      assert.doesNotMatch(s.r.name, /155/);
+    }
+});
+test("the Alpha uses V60 recipes that name it, with the kettle set for the bean, and small doses", () => {
+  assert.equal(dripperKey("Hario V60 Alpha 01"), "alpha"); assert.equal(dripperKey("Hario V60 02"), "v60");
+  assert.deepEqual(feed.filter((r) => onDripper(r, "alpha")).map((r) => r.id), ["v60/hedrick-one-and-done"]);
+  assert.equal(suggest({ coffee: { id: "c", process: "washed" }, dripper: "alpha", recipes: feed, history: [] }).r.waterC, 94);
+  const s = suggest({ coffee: null, dripper: "alpha", recipes: [], history: [] }); assert.equal(s.r.doseG, 15); assert.equal(waterOf(s.r), 225);
+});
+test("best dripper: from the bean, then your own ratings", () => {
+  const W = { id: "w", process: "Washed" }, N = { id: "n", process: "Natural" }, top = (coffee, history = [], o = {}) => recommend({ coffee, history, ...o }).map((x) => x.dripper);
+  const cup = (coffeeId, dripper, rating, sensory = {}, o = {}) => ({ coffeeId, dripper, taste: { rating, sensory }, ...o });
+  assert.equal(top(W)[0], "v60"); assert.equal(top(N)[0], "switch"); assert.equal(top({ id: "d", roastLevel: "dark" }).includes("alpha"), false);
+  assert.equal(top(N, [cup("n", "v60", 9)])[0], "v60", "a great cup beats the general rule");
+  assert.equal(top(W, [cup("w", "v60", 4)])[0], "alpha", "a poor cup moves on");
+  assert.deepEqual(top(W, [cup("w", "v60", 7, { dryness: 4 })]), ["v60", "alpha", "switch", "kalita"], "a dry cup moves the still steep up; one alone doesn't change the dripper");
+  assert.equal(top(W, [cup("w", "v60", 2, {}, { guest: {} }), cup("w", "v60", 2, {}, { early: 50 })])[0], "v60", "guest and stopped brews don't count");
+  assert.equal(top(W, [cup("x", "kalita", 9), cup("x", "kalita", 9), cup("x", "kalita", 10)], { kindOf: () => "washed" })[0], "kalita", "what works for similar coffees counts");
+  assert.equal(top(N, [], { drippers: ["v60", "kalita"] })[0], "v60"); assert.deepEqual(top({ id: "q" }), []); assert.deepEqual(top(null), []);
 });

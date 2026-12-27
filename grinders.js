@@ -18,7 +18,7 @@ const KULTRA_WORDS = [
   [/fine/, 7.0],
   [/medium/, 8.0],
 ];
-const KULTRA_DRIPPER = { chemex: 7.5, v60: 8.0, kalita: 8.0, origami: 8.0, switch: 8.0, april: 8.0, orea: 8.0, melitta: 8.0, other: 8.0 };
+const KULTRA_DRIPPER = { chemex: 7.5, v60: 8.0, alpha: 7.5, kalita: 8.0, origami: 8.0, switch: 8.0, april: 8.0, orea: 8.0, melitta: 8.0, other: 8.0 };
 const fmt = (x) => (Math.round(x * 10) / 10).toFixed(1);
 
 /** A K-Ultra setting from what someone typed: "8.1", "0.8.1" (turns.number.click), "1.0.2", "81 clicks". null if it isn't one. */

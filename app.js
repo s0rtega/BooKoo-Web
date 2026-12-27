@@ -38,7 +38,7 @@ const store = {
 };
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-26 · new recipes";
+const APP_VERSION = "2026-12-27 · best match";
 
 const NEW_UI = new URLSearchParams(location.search).get("ui") === "new"; // the new app, on trial at its own link
 

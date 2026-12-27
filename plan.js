@@ -2,7 +2,7 @@
 // Pure functions, no browser APIs, so they can be tested in Node.
 import { parsePlan, parseTime } from "./protocol.js";
 import { planFromSteps, pourSteps, withHolds, withEditedPlan, scaleRecipe } from "./guide.js";
-import { recipeFromCoaching } from "./recipes.js";
+import { recipeFromCoaching, onDripper } from "./recipes.js";
 import { timelineOf, mm } from "./steps.js";
 import { DEFAULT_PLAN } from "./coach.js";
 
@@ -11,14 +11,25 @@ export const num = (v) => { const n = parseFloat(String(v ?? "").replace(",", ".
 export const good = (b) => !b.guest && b.early == null;
 export const usual = (dripper = "v60") => ({ id: null, name: "The app's default plan", dripper, plan: DEFAULT_PLAN, doseG: 20, waterC: 93, grind: "", cues: [], notes: "Five even pours. A safe start for any coffee." });
 
-/** Which recipe for which bean (recipes/plan-by-bean.md in the coach's repository), by process or roast. Names as in the library. */
+/** Which recipe for which bean (recipes/plan-by-bean.md in the coach's repository), by process or roast. Names as in the library,
+ *  the first one found wins. A number is the kettle for that bean, where the recipe itself is a general one. */
+const MINE = [/^My default V60, paced/, /^My default/, /^Classic pulse/], FOUR6 = /^4:6 method/, FLAT = /^Flat-bottom pulses/, ONE = /One and Done/;
 const FIT = {
-  anaerobic: { v60: /Nagasaki 7-pour/, switch: /Thoughtful Coffee long steep/, kalita: /SUMO full-drain/ },
-  honey: { switch: /Kasuya New Hybrid/, kalita: /Pull & Pour honey/ },
-  natural: { switch: /Boen closed-open-closed/, kalita: /Goldsworthy strong/ },
-  washed: { switch: /Hope concentrate/, kalita: /Wallgren one slow pour/ },
-  dark: { v60: /COFFEESHOP dark/, kalita: /Alex Smith/ },
-  medium: { switch: /Wibawa double immersion/ },
+  anaerobic: { v60: [/Nagasaki 7-pour/], switch: [/Thoughtful Coffee long steep/], kalita: [/SUMO full-drain/], alpha: [ONE, 90] },
+  honey: { v60: [FOUR6, 92], switch: [/Kasuya New Hybrid/], kalita: [/Pull & Pour honey/], alpha: [ONE, 92] },
+  natural: { v60: MINE, switch: [/Boen closed-open-closed/], kalita: [/Goldsworthy strong/], alpha: [ONE, 92] },
+  washed: { v60: MINE, switch: [/Hope concentrate/], kalita: [/Wallgren one slow pour/, FLAT], alpha: [ONE, 94] },
+  medium: { v60: [FOUR6, 88], switch: [/Wibawa double immersion/], kalita: [FLAT, 88], alpha: [ONE, 90] },
+  dark: { v60: [/COFFEESHOP dark/], switch: [/^Switch: full immersion/, 85], kalita: [/Alex Smith/, 90] },
+};
+/** Which dripper suits which bean, best first, and why. A starting point only: your own ratings outweigh it. */
+const RANK = {
+  anaerobic: [["v60", "Small, cooling pours keep strong fruit clean."], ["switch", "A still steep softens sharp, fermented flavours."], ["kalita", "Slow, separate pours keep the fruit under control."], ["alpha", "Small and quick, so the fruit stays bright."]],
+  honey: [["switch", "A short, cooler steep brings out honey sweetness and body."], ["kalita", "Gentle pours give an even, sweet cup."], ["v60", "Equal pours build sweetness."], ["alpha", "Quick and clear, with a little more body than a V60."]],
+  natural: [["switch", "The steep brings out sweetness without stirring up the dust that tastes dry."], ["v60", "Shows the fruit and flowers clearly."], ["kalita", "A strong, fruity cup with more body."], ["alpha", "Quick and clear, with a little more body than a V60."]],
+  washed: [["v60", "Best at showing a washed coffee's clarity and acidity."], ["alpha", "Clear like a V60, with a little more body."], ["kalita", "Even and forgiving, a little rounder."], ["switch", "A short steep takes the sweetness and leaves the bitterness."]],
+  medium: [["kalita", "Even and forgiving, and it suits rounder flavours."], ["v60", "Equal pours at a lower temperature keep it sweet."], ["switch", "A cool first steep is gentle on this roast."], ["alpha", "A quick brew limits bitterness."]],
+  dark: [["v60", "Cooler water and a short brew limit bitterness."], ["switch", "A cool, still steep keeps harshness down."], ["kalita", "Few, slow pours limit bitterness."]],
 };
 export function beanKind(c) {
   const p = `${c?.process || ""}`.toLowerCase(), r = `${c?.roastLevel || ""}`.toLowerCase();
@@ -33,8 +44,32 @@ export function beanKind(c) {
 /** A Kalita recipe written for the size you don't have doesn't fit. */
 const kalitaOk = (r, size) => !size || !/Kalita 1[58]5/.test(r.name) || r.name.includes(size);
 export function fitRecipe(c, dripper, recipes, { kalita = "" } = {}) {
-  const re = FIT[beanKind(c)]?.[dripper];
-  return (re && recipes.find((r) => r.dripper === dripper && re.test(r.name) && !/\(adapted\)$/.test(r.name) && kalitaOk(r, kalita))) || null;
+  const fit = FIT[beanKind(c)]?.[dripper] || [], waterC = fit.find((x) => typeof x === "number");
+  for (const re of fit) {
+    const r = re instanceof RegExp && recipes.find((x) => onDripper(x, dripper) && re.test(x.name) && !/\(adapted\)$/.test(x.name) && kalitaOk(x, kalita));
+    if (r) return { ...r, dripper, waterC: waterC || r.waterC };
+  }
+  return null;
+}
+
+/**
+ * Your drippers for this coffee, best first: [{ dripper, why, own }]. It starts from the bean (process and roast), then your ratings move it:
+ * this coffee's own cups count most, then two or more cups of the same kind of coffee, and a dry or bitter last cup favours a still steep.
+ * Empty when there is nothing to go on.
+ */
+export function recommend({ coffee, history, drippers = ["v60", "switch", "kalita", "alpha"], kindOf = () => "" }) {
+  const kind = beanKind(coffee), rank = RANK[kind] || [], rated = history.filter((b) => good(b) && b.taste?.rating > 0), mine = rated.filter((b) => b.coffeeId === coffee?.id);
+  if (!coffee || (!rank.length && !mine.length)) return [];
+  const last = mine[0], harsh = last && (last.dripper || "v60") !== "switch" && last.taste.rating < 8 && (last.taste.sensory?.dryness >= 4 || last.taste.sensory?.balance >= 2);
+  return drippers.map((d) => {
+    const i = rank.findIndex(([k]) => k === d), on = (l) => l.filter((b) => (b.dripper || "v60") === d).map((b) => b.taste.rating);
+    let score = i < 0 ? -1 : 3 - i, why = i < 0 ? "" : rank[i][1], own = null;
+    const here = on(mine), alike = kind ? on(rated.filter((b) => b.coffeeId !== coffee.id && kindOf(b) === kind)) : [];
+    if (alike.length > 1) { const a = alike.reduce((x, y) => x + y, 0) / alike.length; score += a - 7; if (a >= 7.5) why = `Your other ${kind} coffees average ${a.toFixed(1)}/10 on it.`; }
+    if (harsh && d === "switch") { score += 1.5; why = `Your last cup was ${last.taste.sensory.dryness >= 4 ? "dry" : "bitter"}. A still steep is gentler.`; }
+    if (here.length) { own = Math.max(...here); score += (own - 7) * 1.5; if (own >= 7) why = `Your best cup of this coffee on it: ${own}/10.`; else why = `Your best cup on it so far: ${own}/10.`; }
+    return { dripper: d, why, own, score };
+  }).filter((x) => x.why).sort((x, y) => y.score - x.score);
 }
 
 const norm = (p) => pourSteps(p || "").map((x) => `${x.startAt}-${x.endBy}=${x.to}`).join();
@@ -45,7 +80,7 @@ const samePlan = (r, plan) => norm(guidePlan(r)) === norm(plan) || norm(r.plan) 
 /** The recipe a stored brew followed: the one in the library when its plan matches, else what the brew itself kept. */
 export function recipeOf(b, recipes) {
   const lib = recipes.find((r) => r.id === b.recipeId);
-  if (lib && samePlan(lib, b.plan)) return { ...lib, doseG: b.dose || lib.doseG };
+  if (lib && samePlan(lib, b.plan)) return { ...lib, dripper: b.dripper || lib.dripper, doseG: b.dose || lib.doseG };
   return { ...usual(b.dripper || "v60"), ...(lib || {}), notes: lib?.notes || "", name: lib?.name || b.setup?.recipeName || "Plan without a saved recipe", dripper: b.dripper || lib?.dripper || "v60",
     plan: b.plan || lib?.plan || DEFAULT_PLAN, steps: b.steps || undefined, cues: b.setup?.cues || lib?.cues || [], doseG: b.dose || lib?.doseG || 20, waterC: b.taste?.waterC || b.setup?.waterC || lib?.waterC || null };
 }
@@ -79,11 +114,11 @@ export function suggest({ coffee, dripper, recipes, history, exp = null, expValu
   }
   const fit = fitRecipe(coffee, dripper, recipes, { kalita });
   if (b) { const r = recipeOf(b, recipes); return { kind: "last", r, dose: b.dose || r.doseG, grind: grindOf(b), waterC: b.taste?.waterC || b.setup?.waterC || r.waterC, from: b, fit }; }
-  if (fit) return { kind: "bean", r: fit };
-  const list = recipes.filter((r) => r.dripper === dripper && kalitaOk(r, kalita));
+  if (fit) return { kind: "bean", r: fit, fit };
+  const list = recipes.filter((r) => onDripper(r, dripper) && kalitaOk(r, kalita)).map((r) => (r.dripper === dripper ? r : { ...r, dripper }));
   const lastUsed = history.filter((x) => (x.dripper || "v60") === dripper && good(x)).map((x) => list.find((r) => r.id === x.recipeId)).find(Boolean);
-  const start = { v60: /^My default/, switch: /safety valve/, kalita: /Flat-bottom pulses/ }[dripper];
-  return { kind: "usual", r: lastUsed || list.find((r) => start?.test(r.name)) || list[0] || usual(dripper) };
+  const start = { v60: /^My default/, switch: /safety valve/, kalita: /Flat-bottom pulses/, alpha: ONE }[dripper];
+  return { kind: "usual", r: lastUsed || list.find((r) => start?.test(r.name)) || list[0] || (dripper === "alpha" ? atDose(usual(dripper), 15) : usual(dripper)) };
 }
 
 /** A recipe at another dose, for one brew: the water follows (keep: only the coffee changes). The saved recipe isn't touched. */

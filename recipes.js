@@ -3,9 +3,11 @@
 import { parsePlan, parseTime } from "./protocol.js";
 
 export const DRIPPERS = [
-  ["v60", "Hario V60"], ["switch", "Hario Switch"], ["kalita", "Kalita Wave"], ["origami", "Origami"],
+  ["v60", "Hario V60"], ["alpha", "V60 Alpha 01"], ["switch", "Hario Switch"], ["kalita", "Kalita Wave"], ["origami", "Origami"],
   ["chemex", "Chemex"], ["april", "April"], ["orea", "Orea"], ["melitta", "Melitta / cone"], ["other", "Other"],
 ];
+/** Is this recipe for this dripper? The Alpha is a V60 01, so V60 recipes that name it count for both. */
+export const onDripper = (r, d) => r.dripper === d || (d === "alpha" && r.dripper === "v60" && /\balpha\b/i.test(r.name));
 export const dripperName = (k) => (DRIPPERS.find(([id]) => id === k) || [null, k || "Other"])[1];
 
 /** Map a free-text dripper ("Hario V60 02", "switch") onto one of DRIPPERS. */
@@ -13,6 +15,7 @@ export function dripperKey(text) {
   const t = String(text || "").toLowerCase();
   for (const [k, name] of DRIPPERS) if (t === k || t === name.toLowerCase()) return k;
   if (/switch/.test(t)) return "switch";
+  if (/\balpha\b/.test(t)) return "alpha";
   if (/v-?60/.test(t)) return "v60";
   if (/kalita|wave/.test(t)) return "kalita";
   for (const k of ["origami", "chemex", "april", "orea", "melitta"]) if (t.includes(k)) return k;

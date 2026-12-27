@@ -181,6 +181,7 @@ export function scaleRecipe(r, dose) {
   const rate = r.pourRateGs ? Math.round(r.pourRateGs * k * 2) / 2 : null;
   if (Math.max(fastest, rate || 0) > 8) warnings.push(`It now needs about ${Math.max(fastest, rate || 0).toFixed(1)} g/s in places: too fast for a gentle gooseneck pour. Stretch the pour times a little.`);
   if (["v60", "origami", "kalita", "april", "orea"].includes(r.dripper) && (to < 12 || to > 25)) warnings.push(`${to} g is outside what this dripper usually handles well (about 12–25 g).`);
+  if (r.dripper === "alpha" && (to < 10 || to > 18)) warnings.push(`${to} g is outside what a size 01 dripper usually handles well (about 10–18 g).`);
   const bed = k > 1.05 ? `Deeper coffee bed than the original: start 2–4 K-Ultra clicks coarser and expect 15–30 s longer.`
     : k < 0.95 ? `Shallower coffee bed than the original: start 2–3 K-Ultra clicks finer and expect it to finish sooner.` : "";
   return {

@@ -1,5 +1,6 @@
 // The new app (?ui=new): Brew, Library, Journal and Learn. It draws the screens and nothing else: the scale, the recording,
 // the stored brews and the coach are app.js, reached through E. The pouring screen is brewscreen.js, laid over this.
+import { smoothed } from "./analysis.js";
 import { timelineOf, kettlePlan, tightGaps, mm, stepText } from "./steps.js";
 import { suggest, coachedRecipe, recipeOf, atDose, withVariable, editorRows, rowsToRecipe, waterOf, ratio, num, good, beanKind, feedNews, recommend, fitRecipe, beanTraits } from "./plan.js";
 import { SENSORY, VARIABLES, parseValues, experimentRows, nextValue, resummarise } from "./brewlog.js";
@@ -410,13 +411,13 @@ const rates = (pts) => pts.map((p, i) => { const a = pts[Math.max(0, i - 1)], z 
 /** The stored curve, one point a second, up to the dripper coming off. */
 function curveOf(b) {
   const stop = dryS(b) ?? Infinity, out = []; let t = -1;
-  for (const p of b.points || []) { if (p.time > stop + 0.5) break; if (p.time - t >= 1 || !out.length) { t = p.time; out.push([p.time, p.weight]); } }
+  for (const p of smoothed((b.points || []).map((x) => ({ t: x.time, g: x.weight })))) { if (p.t > stop + 0.5) break; if (p.t - t >= 1 || !out.length) { t = p.t; out.push([p.t, p.g]); } }
   const mx = Math.max(0, ...out.map((p) => p[1])); while (out.length > 2 && out.at(-1)[1] < mx - 40) out.pop(); // the dripper coming off isn't part of the brew
   return out;
 }
 function dataView(b) {
   const s = b.summary || {}, id = bid(b), pts = curveOf(b), P = timelineOf(recipeOf(b, recipes())).pours, d = dryS(b), end = Math.max(d || 0, pts.at(-1)?.[0] || 0), q = s.quality || {};
-  const check = [q.baselineSubtracted && `${q.baselineG} g was on the scale before the water, probably the coffee. It isn't counted.`, q.spikesRemoved && `${q.spikesRemoved} short bump${q.spikesRemoved > 1 ? "s" : ""} removed.`, b.gaps?.length && `No weight for ${b.gaps.map((g) => `${mm(g.from)}–${mm(g.to)}`).join(", ")}: the scale was disconnected.`, b.curveThinned && "An older brew: its curve is stored in less detail."].filter(Boolean).join(" ");
+  const check = [q.baselineSubtracted && `${q.baselineG} g was on the scale before the water, probably the coffee. It isn't counted.`, q.movement?.length && `Movement at ${q.movement.map((m) => mm(m.from)).join(", ")} (stirring, a swirl or a push) isn't counted as water.`, q.spikesRemoved && `${q.spikesRemoved} short bump${q.spikesRemoved > 1 ? "s" : ""} removed.`, b.gaps?.length && `No weight for ${b.gaps.map((g) => `${mm(g.from)}–${mm(g.to)}`).join(", ")}: the scale was disconnected.`, b.curveThinned && "An older brew: its curve is stored in less detail."].filter(Boolean).join(" ");
   const files = `<div id="videoHost" class="borrow"></div><div class="list">${act(`json|${id}`, "Share brew file (.json)", "Recording, tasting and coaching, for Claude Code")}${b.points?.length ? act(`csv|${id}`, "Share curve (.csv)", "") : ""}${act(`ask|delbrew|${id}`, `<span class="bad">Delete this brew</span>`, "")}</div>`;
   if (pts.length < 5) return `<div class="stack" style="gap:18px">${resultLine(b)}<p class="muted">${b.timer ? "No curve or pour rates: they need the scale." : "This older brew kept its summary, not its curve."}</p>${files}</div>`;
   return `<div class="stack" style="gap:18px">${b.early != null ? resultLine(b) : ""}${facts([["Water", `${Math.round(s.finalWeightG ?? 0)} g`], ["Ratio", b.dose ? ratio(s.finalWeightG, b.dose) : "–"], ["Bed dry", d != null ? mm(d) : "–"], ["Drawdown", s.drawdownS != null ? `${Math.round(s.drawdownS)} s` : "–"]])}

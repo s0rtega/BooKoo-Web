@@ -243,6 +243,7 @@ export class PourGuide {
     const events = [];
     let step = this.steps[this.i];
     if (g > this.peak + 0.3) { this.peak = g; this.lastRiseT = t; }
+    else if (g < this.peak - 3) { this.peak = g; if (this.restG != null) this.restG = Math.min(this.restG, Math.max(this.steps[this.i]?.from ?? 0, g)); } // that peak was a hand, not water
     if (Math.abs(g - this.stillG) > 0.5) { this.stillG = g; this.stillT = t; }
     // done with this step once the weight has held at the target
     if (step && g >= step.to - this.tol) {

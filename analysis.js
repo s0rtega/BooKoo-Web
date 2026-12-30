@@ -1,6 +1,7 @@
 // Brew analysis: pours, bloom, rates and recipe checkpoints from a weight curve.
 // Mirrors tools/brew_curve.py in the PouroverCoach repo. Pure functions, no browser APIs.
 import { parsePlan, fmtTime } from "./protocol.js";
+import { calmMovement } from "./steady.js";
 
 const POUR_FLOW = 0.8;   // g/s that counts as pouring
 const MERGE_GAP = 3;     // pauses shorter than this stay inside one pour
@@ -9,7 +10,7 @@ export const BAND = 0.2; // a pour rate within ±20 % of the target counts as on
 export const LIFT_DROP = 30; // a fall of this many grams below the peak, held 2 s = the dripper was lifted off
 export const SPIKE_G = 6;    // a reading this far from the median of its ±0.6 s neighbours is a bump, not water
 export const MAX_WATER_RATE = 25; // g/s: no kettle pours this fast; a rise like that is a hand, a lift or the coffee
-export const ANALYSIS_VERSION = 2;
+export const ANALYSIS_VERSION = 3;
 
 const median = (xs) => { const v = [...xs].sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : null; };
 
@@ -46,6 +47,9 @@ export function findLift(pts) {
  * more than SPIKE_G from the median of the readings within ±0.6 s is replaced by the line between its good
  * neighbours. Real pours change smoothly and a lift stays down, so both are left alone. Returns how many.
  */
+/** Bumps and movement bridged, for drawing: [{t, g}] as recorded, nothing cut or shifted. */
+export function smoothed(points) { const pts = points.map((p) => ({ t: p.t, g: p.g })); calmMovement(pts); despike(pts); return pts; }
+
 export function despike(pts, halfWindow = 0.6, limit = SPIKE_G) {
   const n = pts.length;
   if (n < 5) return 0;
@@ -104,21 +108,24 @@ export function cleanCurve(points) {
     .sort((a, b) => a.t - b.t);
   pts = pts.filter((p, i) => i === 0 || p.t > pts[i - 1].t);
   if (pts.length < 5) return null;
-  const spikes = despike(pts);
+  const asRead = new Map(pts.map((p) => [p, p.g])), spikes = despike(pts);
   const pre = findWaterStart(pts);
   let t0, setup = null;
   if (pre) {
     t0 = pts[pre.index].t;
     setup = { baselineG: pre.baseline, setupS: Math.round((t0 - pts[0].t) * 10) / 10, lowestG: pre.lowest, highestG: pre.highest };
-    pts = pts.slice(pre.index).map((p) => ({ t: p.t - t0, g: p.g - pre.baseline }));
+    pts = pts.slice(pre.index).map((p) => ({ t: p.t - t0, g: asRead.get(p) - pre.baseline }));
   } else {
     let s = pts.findIndex((p) => p.g >= 1);
     if (s < 0) s = 0;
     while (s > 0 && pts[s - 1].g > 0.2) s--;
     t0 = s > 0 ? pts[s - 1].t : pts[0].t;
-    pts = pts.slice(Math.max(0, s - 1)).map((p) => ({ t: p.t - t0, g: p.g }));
+    pts = pts.slice(Math.max(0, s - 1)).map((p) => ({ t: p.t - t0, g: asRead.get(p) }));
   }
-  return { pts, t0, quality: { spikesRemoved: spikes, setupS: setup?.setupS ?? 0, baselineG: setup?.baselineG ?? 0,
+  // stirring, a push on the lever, a lift to swirl: longer than a spike, and not water. It works on the readings as they
+  // came, because half-smoothed stirring can look like a pour; the spikes that are left go after it
+  const moved = calmMovement(pts); despike(pts);
+  return { pts, t0, quality: { spikesRemoved: spikes, movement: moved, setupS: setup?.setupS ?? 0, baselineG: setup?.baselineG ?? 0,
     baselineSubtracted: !!setup, preBrew: setup, liftAt: null } };
 }
 

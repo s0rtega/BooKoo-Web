@@ -140,9 +140,11 @@ export class StepGuide {
     return { n: p.n, end: p.end, d: Math.max(0, Math.max(t, (this.begun ?? t) + p.end - p.at) - p.end) };
   }
   skip(t, g) { if (this.tl.pours[this.p]) { this.riseT = Math.max(this.riseT, t); this.endPour(t, g, true); } }
-  update(t, g, flow = 0, live = true) {
+  /** calmedFrom: the reading can be trusted again after movement that began then, so water that shows up now may have gone in any time since. */
+  update(t, g, flow = 0, live = true, calmedFrom = null) {
     const ev = [], P = this.tl.pours, acts = this.tl.items.filter((x) => x.kind !== "pour");
-    if (g > this.peak + 0.3) { this.peak = g; this.riseT = t; }
+    if (g > this.peak + 0.3) { this.peak = g; this.riseT = calmedFrom == null ? t : Math.max(calmedFrom, Math.min(t, this.lastEnd ?? P[this.p]?.end ?? t)); }
+    else if (g < this.peak - 3) { this.peak = g; if (this.restG != null) { this.restG = Math.max(this.lastTo, Math.min(this.restG, g)); this.over = g - this.lastTo >= 5 ? Math.round(g - this.lastTo) : 0; } } // that peak was a hand, not water
     if (Math.abs(g - this.stillG) > 0.5) { this.stillG = g; this.stillT = t; }
     let pour = P[this.p];
     // 1. pours finish on weight. Until the stream has stopped, it's still the last pour, however much goes in

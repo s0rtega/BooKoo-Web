@@ -18,6 +18,7 @@ const icon = (k, to) => I(k === "valve" ? V[to] : IC[k] || IC.note, 24, 'class="
  *   phase   "armed" (waiting for water) | "brew" | "lift" (bed dry) | "bypass" (water into the server)
  *   out     what StepGuide says · guide, tl, kp: the guide, its timeline and the kettle plan
  *   t       seconds since the first water · grams: water poured · reading: what the scale itself shows
+ *   moving  the weight is jumping about (stirring, a push): the guide isn't counting it
  *   shift   reading − grams (coffee added after the tare, or a tare during the brew)
  *   flow, live (is the scale talking to us), link, dose, dryAt, addG, warnG (weight on the scale before the water)
  *   camera  null | "on" | "off" · awake: can the browser keep the screen on
@@ -70,7 +71,7 @@ export class BrewScreen {
     this.set("bsClk", ph === "drain" || ph === "bypass" ? "" : mm(Math.floor(v.t))); // draining: the one clock is the big number
     // the weight is the big number while pouring; otherwise it stays in the corner
     this.html("bsRight", v.timer ? "<small>timer only</small>" : !v.live && ph !== "armed" ? (v.link ? "<small>no signal from the scale</small>" : `<button class="btn" data-bs="reconnect">Reconnect scale</button>`)
-      : pouring ? (ph === "bypass" ? "" : `<small>Pour ${o.item.i + 1} of ${tl.pours.length}</small>`) : `${reading} g`);
+      : pouring ? (ph === "bypass" ? "" : `<small>Pour ${o.item.i + 1} of ${tl.pours.length}</small>`)     : `${v.moving ? "<small>not water</small> " : ""}${reading} g`);
     this.drawChips();
     this.drawTimeline();
     const b = v.phase === "brew" ? [o.item?.n, o.band?.n, o.soon?.n, o.poursDone, o.over > 0, ph === "stop" ? this.overAll() > 15 : o.over, o.moved > 0, o.covered, o.late, o.short, o.rolled] : [];
@@ -102,7 +103,7 @@ export class BrewScreen {
       this.$("bsFill").style.width = pct(v.grams);
       const mark = this.$("bsMark"); mark.hidden = o.should == null || o.waiting; mark.style.left = pct(o.should ?? 0);
       const R = x.rate || (x.to - x.from) / Math.max(1, x.end - x.at), f = v.flow, at = `${f.toFixed(1)} g/s`;
-      this.set("bsRate", o.waiting ? (v.t - x.at > 5 ? "Start pouring, no rush" : "Start pouring") : f < 0.8 ? (o.count > 3 ? "Keep pouring" : "\u00a0")
+      this.set("bsRate", v.moving ? "Movement: not counted" : o.waiting ? (v.t - x.at > 5 ? "Start pouring, no rush" : "Start pouring") : f < 0.8 ? (o.count > 3 ? "Keep pouring" : "\u00a0")
         : !x.rate && x.soft ? `Pouring, ${at}` : f > R * 1.25 ? `▼ Slower, ${at}` : f < R * 0.75 && v.t - x.at > 2.5 ? `▲ Faster, ${at}` : `● Steady, ${at}`);
     }
     if (ph === "bypass") this.$("bsFill").style.width = `${Math.max(0, Math.min(100, (v.reading ?? 0) / v.addG * 100))}%`;

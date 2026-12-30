@@ -30,7 +30,7 @@ test("brew 2: set-up before the water (coffee after tare, dripper lifted) is cut
   for (const p of s.pours.slice(1)) assert.ok(p.avgRateGs >= 4.5 && p.avgRateGs <= 6.5, `rate ${p.avgRateGs}`);
   assert.equal(s.totalTime, "2:33");
   assert.ok(Math.abs(s.drawdownS - 28) < 1.5, `drawdown ${s.drawdownS}`);
-  assert.equal(s.analysisVersion, 2);
+  assert.equal(s.analysisVersion, 3);
 });
 
 test("despike: a 0.3 s jump is replaced, a real pour is kept", () => {

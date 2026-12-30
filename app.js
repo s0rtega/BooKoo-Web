@@ -11,6 +11,7 @@ import { BrewCamera, cameraSupported, pickMime } from "./video.js";
 import { Beeper } from "./sounds.js";
 import { pourSteps, cuesFromPlan, scaleRecipe, withHolds, planFromSteps, steadyWeight, doseAdvice, PourGuide, paceTone,
   withEditedPlan, lastActionAt, TareKeeper } from "./guide.js";
+import { SteadyWeight } from "./steady.js";
 import { timelineOf, StepGuide, kettlePlan, tightGaps, cooledTo, mm } from "./steps.js";
 import { BrewScreen } from "./brewscreen.js";
 import { DRILLS, scoreSteady, StopDrill, scoreStops, scorePulses, practiceStats } from "./practice.js";
@@ -38,7 +39,7 @@ const store = {
 };
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-27 · origin and variety";
+const APP_VERSION = "2026-12-30 · stirring and lever";
 
 const NEW_UI = new URLSearchParams(location.search).get("ui") === "new"; // the new app, on trial at its own link
 
@@ -224,6 +225,8 @@ function onWeight(p) {
     if (state.rec.lostAt != null) scaleBack(t);
     state.tare?.reading(performance.now(), L.grams);
     state.rec.points.push({ t, g: waterG(), flow: L.flow, ms: p.ms });
+    // the guide counts only what can be water; the screen's big number stays the scale's own reading
+    state.steady ??= new SteadyWeight(); state.steady.update(t, waterG(), state.sgNow?.phase === "action");
     if (t > MAX_BREW_S) stopBrew();
     speakDueCues(state.sg ? t - state.sg.delay : t); // the steps move when a pour runs late
     guideStep(t);
@@ -237,7 +240,7 @@ function onWeight(p) {
 // 8 s, so lifting the dripper to swirl doesn't stop it.
 function checkLift(t) {
   const rec = state.rec, g = waterG();
-  rec.maxG = Math.max(rec.maxG || 0, g);
+  rec.maxG = Math.max(rec.maxG || 0, calmG()); // a push on the lever isn't water: it can't raise the level a lift is measured from
   const nearEnd = rec.dryAt != null || !state.plan.length || (state.sg ? state.sgNow?.phase === "drain" || t >= state.plan.at(-1).t + 60 : false) || !state.sg && t >= Math.max(state.plan.at(-1).t - 5, (lastActionAt(state.cues) ?? -10) + 5);
   if (rec.maxG < LIFT_DROP + 5 || !nearEnd || g >= rec.maxG - LIFT_DROP) { rec.liftSeen = null; return; }
   rec.liftSeen ??= t;
@@ -300,7 +303,7 @@ const scaleLive = () => !!state.link && !state.timer && performance.now() - (sta
 const SCREEN_ACTS = {
   cancel: () => stopBrew(), stop: () => stopBrew(), tare: () => $("tare").onclick(), dry: () => markDry(),
   undo: () => { if (state.rec) { state.rec.dryAt = null; state.rec.liftSeen = null; $("dry").textContent = "Bed dry"; } },
-  skip: () => { if (state.rec) { state.sg.skip(brewT(), waterG()); state.guide?.skip(); } },
+  skip: () => { if (state.rec) { state.sg.skip(brewT(), calmG()); state.guide?.skip(); } },
   tones: () => { $("tones").checked = !$("tones").checked; saveSettings(); },
   page: () => { screen.hide(); updateBar(); },
   reconnect: () => $("connect").onclick(),
@@ -335,9 +338,9 @@ function updateBar() {
 }
 function paintScreen() {
   const rec = state.rec, L = state.live, phase = state.bypass ? "bypass" : !rec ? (state.countAt ? "count" : "armed") : rec.dryAt != null ? "lift" : "brew";
-  if (phase === "brew" && !state.sgNow) state.sgNow = state.sg.update(brewT(), waterG(), 0, scaleLive());
+  if (phase === "brew" && !state.sgNow) state.sgNow = state.sg.update(brewT(), calmG(), 0, scaleLive());
   screen.paint({ phase, out: state.sgNow, guide: state.sg, tl: state.sg.tl, kp: state.kp, t: rec ? brewT() : 0,
-    grams: rec ? waterG() : 0, reading: L.grams, shift: rec ? Math.round((rec.baselineG - (state.tare?.offset || 0)) * 10) / 10 : 0,
+    grams: rec ? calmG() : 0, reading: L.grams, moving: shaking() && brewT() - state.steady.since > 0.4, shift: rec ? Math.round((rec.baselineG - (state.tare?.offset || 0)) * 10) / 10 : 0,
     flow: Math.max(0, L.flowS ?? 0), live: scaleLive(), link: !!state.link, dose: rec?.dose || Number($("dose").value) || null, dryAt: rec?.dryAt,
     addG: state.bypass?.addG, warnG: state.arm?.warned ? L.grams : 0, tones: $("tones").checked, awake: $("wakeNote").classList.contains("hidden"),
     timer: state.timer, ui: !!state.ui, count: state.countAt ? (state.countAt - performance.now()) / 1000 : null,
@@ -383,7 +386,7 @@ function restoreLive() {
   if (!(away >= 0 && away < MAX_BREW_S)) { if (rec.points.length >= 5 || o.timer) { state.last = rec; state.lastId = addHistory(rec).id; setStatus("The brew that was interrupted is saved in History."); } return; }
   state.timer = !!o.timer;
   state.rec = rec; state.sg = StepGuide.load(o.sg); state.sgNow = null; state.kp = o.kp; state.screenTl = state.sg.tl; state.guide = null;
-  state.tare = new TareKeeper(); state.tare.offset = o.offset; state.live.grams = (rec.points.at(-1)?.g || 0) + rec.baselineG - o.offset;
+  state.steady = null; state.tare = new TareKeeper(); state.tare.offset = o.offset; state.live.grams = (rec.points.at(-1)?.g || 0) + rec.baselineG - o.offset;
   state.cueIdx = o.cueIdx; state.cues = o.cues; state.plan = o.plan; state.paceMem = {};
   toggleBrewButtons(true); keepScreenOn(true);
   openScreen(); screen.toast("The page reloaded. Your brew is still running.");
@@ -471,7 +474,7 @@ function armedTick(g) {
 
 function beginRecording(fromWater, lead = [], baselineG = 0) {
   state.armed = false;
-  state.tare = new TareKeeper();
+  state.steady = null; state.tare = new TareKeeper();
   // one clock: the scale's timer restarts at the first water too
   if (fromWater) { startTimerCheck(); send(CMD.timerReset); send(CMD.timerStart); }
   const speed = state.link?.speed || 1;
@@ -595,6 +598,7 @@ function showResult(rec) {
   }
   const notes = [
     q.baselineSubtracted ? `The recording started ${q.setupS} s before the first water with ${q.baselineG} g already on the scale (probably the coffee, added after the tare). Times are from the first water and the ${q.baselineG} g isn't counted as water.` : "",
+    q.movement?.length ? `Movement at ${q.movement.map((m) => fmtTime(m.from).slice(0, -2)).join(", ")} (stirring, a swirl or a push) not counted as water.` : "",
     q.spikesRemoved ? `${q.spikesRemoved} short bump${q.spikesRemoved > 1 ? "s" : ""} (kettle or hand touching the dripper) removed.` : "",
     q.notWater ? "A sudden jump too fast to be water was ignored." : "",
   ].filter(Boolean);
@@ -966,6 +970,9 @@ function render() {
   requestAnimationFrame(render);
 }
 
+/** The water the guide can count on: holds still while someone stirs, swirls or pushes the lever. */
+const calmG = () => (state.steady?.g != null && scaleLive() ? state.steady.g : waterG());
+const shaking = () => !!state.rec && !!state.steady?.moving && scaleLive();
 /** Water poured: the reading minus what was on the scale when the water started (normally 0), plus what a mid-brew tare hid. */
 const waterG = () => (state.live.grams ?? 0) - (state.rec?.baselineG || 0) + (state.rec ? state.tare?.offset || 0 : 0);
 
@@ -1768,20 +1775,20 @@ const SOUNDS = Object.fromEntries(["tick", "go", "stop", "fast", "slow", "valve"
 function guideStep(t) {
   if (state.sg) {
     if (state.rec?.dryAt != null) return;
-    const live = scaleLive(), flow = Math.max(0, state.live.flowS ?? 0), o = state.sg.update(t, waterG(), live ? flow : 0, live), x = o.item;
+    const live = scaleLive(), flow = shaking() ? 0 : Math.max(0, state.live.flowS ?? 0), o = state.sg.update(t, calmG(), live ? flow : 0, live, live ? state.steady?.calmedFrom : null), x = o.item;
     state.sgNow = o;
-    if (live && o.phase === "action" && x.kind === "water" && !x.checked) { x.checked = true; x.toC = cooledTo(state.sg.tl, state.kp, x, waterG()); }
+    if (live && o.phase === "action" && x.kind === "water" && !x.checked) { x.checked = true; x.toC = cooledTo(state.sg.tl, state.kp, x, calmG()); }
     if ($("tones").checked) {
       for (const ev of o.ev) SOUNDS[ev]?.();
       if (o.phase === "pour" && live) { const p = paceTone(t, flow, x.rate || state.targetRate, state.paceMem); if (p) SOUNDS[p](); }
     }
   }
   if (!state.guide || state.rec?.dryAt != null) return;
-  const r = state.guide.update(t, waterG());
+  const r = state.guide.update(t, calmG());
   state.guideNow = r; state.guideT = t;
   if (state.sg || !$("tones").checked) return; // the full-screen guide has its own tones
   for (const ev of r.events) SOUNDS[ev]?.();
-  if (r.phase === "pour") { const p = paceTone(t, state.live.flowS, state.targetRate, state.paceMem); if (p) SOUNDS[p](); }
+  if (r.phase === "pour") { const p = paceTone(t, shaking() ? 0 : state.live.flowS, state.targetRate, state.paceMem); if (p) SOUNDS[p](); }
 }
 function guideHtml() {
   const r = state.guideNow, t = state.guideT ?? 0;

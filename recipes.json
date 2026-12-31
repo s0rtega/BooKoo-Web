@@ -2,6 +2,146 @@
  "format": 1,
  "recipes": [
   {
+   "key": "creative/switch-strong-iced-base",
+   "name": "Creative: Switch strong iced base, for mixing",
+   "dripper": "switch",
+   "plan": "0:15=160",
+   "doseG": 20,
+   "waterC": 93,
+   "grind": "a little finer than your hot brews",
+   "pourRateGs": 10,
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "Valve closed, pour to 160"
+    },
+    {
+     "at": "2:30",
+     "say": "Open the valve"
+    }
+   ],
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:15",
+     "toG": 160,
+     "rateGs": 10,
+     "where": "valve CLOSED, wet everything"
+    }
+   ],
+   "notes": "Before you start: put 60 g of ice in the server, then tare. Makes about 180 g of strong, cold coffee. Swirl until the ice melts and taste it before mixing. Then add up to 100 g of cold tonic, coconut water or juice: ice and mixer replace part of the brew water, so the whole drink stays near 1:16. The steep is Elysia's (15 g coffee, 120 g water, 2:30, then 110 g ice and water). The 20 g size, the 60 g of ice, 93 C, the pour time and the mixing amounts are our estimates. Too thin: use less mixer.",
+   "source": "Elysia, via sspai.com"
+  },
+  {
+   "key": "creative/v60-375-iced",
+   "name": "Creative: V60 iced 3-7-5, for mixing or on its own",
+   "dripper": "v60",
+   "plan": "0:10=30,0:45=100,1:28=150",
+   "doseG": 15,
+   "waterC": 93,
+   "grind": "a little finer than your hot brews",
+   "pourRateGs": 5,
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "Bloom, pour to 30"
+    },
+    {
+     "at": "0:30",
+     "say": "Pour to 100"
+    },
+    {
+     "at": "1:20",
+     "say": "Last pour, to 150"
+    }
+   ],
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:10",
+     "toG": 30,
+     "rateGs": 3,
+     "where": "wet everything"
+    },
+    {
+     "start": "0:30",
+     "end": "0:45",
+     "toG": 100,
+     "rateGs": 5,
+     "where": "circles"
+    },
+    {
+     "start": "1:20",
+     "end": "1:28",
+     "toG": 150,
+     "rateGs": 6,
+     "where": "small circles"
+    }
+   ],
+   "notes": "Before you start: put 100 g of ice in the server, then tare. Three pours of 30, 70 and 50 g. Good on its own as iced coffee. To mix it, use only 50 g of ice and add up to 50 g of cold tonic, coconut water or juice. The dose, water, ice and start times are from the source, which says to keep your usual temperature for the bean. 93 C, the finish times and the mixing version are our estimates.",
+   "source": "George Peng 375, via sspai.com"
+  },
+  {
+   "key": "creative/v60-apple-water",
+   "name": "Creative: V60 brewed with apple water, washed light",
+   "dripper": "v60",
+   "plan": "0:10=30,0:45=95,1:20=160,1:55=225",
+   "doseG": 15,
+   "waterC": 91,
+   "grind": "your usual V60 grind",
+   "pourRateGs": 5,
+   "cues": [
+    {
+     "at": "0:00",
+     "say": "Bloom, pour to 30"
+    },
+    {
+     "at": "0:30",
+     "say": "Pour to 95"
+    },
+    {
+     "at": "1:05",
+     "say": "When nearly drained, pour to 160"
+    },
+    {
+     "at": "1:40",
+     "say": "When nearly drained, pour to 225"
+    }
+   ],
+   "steps": [
+    {
+     "start": "0:00",
+     "end": "0:10",
+     "toG": 30,
+     "rateGs": 3,
+     "where": "wet everything"
+    },
+    {
+     "start": "0:30",
+     "end": "0:45",
+     "toG": 95,
+     "rateGs": 4.5,
+     "where": "larger circles"
+    },
+    {
+     "start": "1:05",
+     "end": "1:20",
+     "toG": 160,
+     "rateGs": 4.5,
+     "where": "circles, when nearly drained"
+    },
+    {
+     "start": "1:40",
+     "end": "1:55",
+     "toG": 225,
+     "rateGs": 4.5,
+     "where": "circles, when nearly drained"
+    }
+   ],
+   "notes": "Dice 1 apple, boil it in a pot with about 350 g of water, and keep it boiling for 3 minutes, no longer. Strain it, let it cool to 91 C, and pour from a clean kettle. Don't heat apple water in an electric kettle: sugar can burn on. Rinse the kettle after. In the source's test it suited a washed light Yirgacheffe; a 5-minute boil with a fruitier coffee tasted mostly of apple. The third and fourth pour times are our estimates: go by the water level.",
+   "source": "Qianjie Coffee"
+  },
+  {
    "key": "kalita/alex-smith-dark-roast",
    "name": "Kalita 185: Alex Smith two big pours (2021)",
    "dripper": "kalita",

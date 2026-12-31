@@ -39,7 +39,7 @@ const store = {
 };
 const POUR_FLOW = 0.8;           // g/s that counts as pouring
 const MAX_BREW_S = 15 * 60;
-const APP_VERSION = "2026-12-30 · stirring and lever";
+const APP_VERSION = "2026-12-31 · creative drinks";
 
 const NEW_UI = new URLSearchParams(location.search).get("ui") === "new"; // the new app, on trial at its own link
 
@@ -652,6 +652,7 @@ function addHistory(rec) {
   entry.recipeId = rec.recipeId || null;
   entry.doseWeighed = !!rec.doseWeighed;
   if (rec.extra?.guest) entry.guest = rec.extra.guest;   // someone else's coffee or kitchen: left out of your results
+  if (rec.extra?.creative) entry.creative = rec.extra.creative; // the base of a mixed drink: left out of your results too
   if (rec.extra?.setup) entry.setup = rec.extra.setup;   // grind, kettle and recipe name as set up
   if (rec.early != null) entry.early = Math.round(rec.early); // stopped before the pours were done, at this second
   if (rec.timer) entry.timer = true;
@@ -1410,7 +1411,7 @@ function currentForDiff(entry) {
 }
 
 function previousBrew(entry, sameExperiment) {
-  const h = loadHistory().filter((b) => b.id !== entry.id && b.date < entry.date && !b.guest);
+  const h = loadHistory().filter((b) => b.id !== entry.id && b.date < entry.date && !b.guest && !b.creative);
   return sameExperiment && entry.experiment
     ? h.find((b) => b.experiment?.id === entry.experiment.id)
     : h.find((b) => b.taste);
@@ -1572,7 +1573,7 @@ function grindValue(v) {
 /** Ask the coach about one stored, tasted brew. */
 function coachEntry(entry, { changes, expWarn }, signal) {
   const taste = entry.taste;
-  const history = loadHistory().filter((b) => b.id !== entry.id && !b.guest && (b.taste || b.coaching)).slice(0, 6).map(historyEntry);
+  const history = loadHistory().filter((b) => b.id !== entry.id && !b.guest && !b.creative && (b.taste || b.coaching)).slice(0, 6).map(historyEntry);
   const brew = { ...taste, sensory: sensoryWords(taste.sensory), dose: entry.dose, scale: entry.summary,
     changesSinceLastBrew: describeChanges(changes || []) || "nothing recorded",
     ...(expWarn?.length ? { experimentNotClean: describeChanges(expWarn) } : {}),
@@ -1581,6 +1582,7 @@ function coachEntry(entry, { changes, expWarn }, signal) {
     dripper: dripperName(entry.dripper || "v60"),
     recipe: loadRecipes().find((r) => r.id === entry.recipeId)?.name || entry.setup?.recipeName || null,
     ...(entry.guest ? { guestBrew: { note: "someone else's coffee or kitchen, not the brewer's usual gear", ...entry.guest } } : {}),
+    ...(entry.creative ? { mixedDrink: { ...entry.creative, note: "The brew is a strong base, mixed as listed before it was tasted: the rating and taste are for the finished drink. Short water and high strength are intended. The one change may be to the mixing instead of the brew." } } : {}),
     ...(entry.early != null ? { stoppedEarlyAtS: entry.early } : {}),
     ...(entry.timer ? { note: "Timer only: the weight wasn't measured." } : {}) };
   return coachBrew({ apiKey: store.get(KEY_KEY), profile: store.get(PROFILE_KEY), history, brew, signal });

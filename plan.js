@@ -8,7 +8,8 @@ import { DEFAULT_PLAN } from "./coach.js";
 
 export const num = (v) => { const n = parseFloat(String(v ?? "").replace(",", ".")); return Number.isFinite(n) ? n : null; };
 /** A brew that may be compared, averaged or learned from. */
-export const good = (b) => !b.guest && b.early == null;
+/** Counts towards your results: finished, your own gear, and drunk as plain coffee. */
+export const good = (b) => !b.guest && !b.creative && b.early == null;
 export const usual = (dripper = "v60") => ({ id: null, name: "The app's default plan", dripper, plan: DEFAULT_PLAN, doseG: 20, waterC: 93, grind: "", cues: [], notes: "Five even pours. A safe start for any coffee." });
 
 /** Which recipe for which bean (recipes/plan-by-bean.md in the coach's repository), by process or roast. Names as in the library,

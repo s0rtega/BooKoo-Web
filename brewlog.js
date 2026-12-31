@@ -80,7 +80,7 @@ export function experimentWarnings(exp, prev, cur) {
 }
 
 /** A brew that tests the value fairly: finished, on the brewer's own gear, and nothing else changed. */
-const counts = (b) => !b.guest && b.early == null && !b.experiment.off;
+const counts = (b) => !b.guest && !b.creative && b.early == null && !b.experiment.off;
 /** The next value to brew: the first one with no brew yet (or the one with fewest brews). */
 export function nextValue(exp, history) {
   if (!exp?.values?.length) return null;

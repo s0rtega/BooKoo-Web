@@ -50,7 +50,7 @@ export const coffeeTitle = (c) => [c.roaster, c.name].filter(Boolean).join(" · 
 /** Per coffee: brews, average and best rating, and the recipe of the best one. history is newest first. */
 export function coffeeStats(coffee, history) {
   const bs = history.filter((b) => b.coffeeId === coffee.id);
-  const rated = bs.filter((b) => b.taste?.rating);
+  const rated = bs.filter((b) => b.taste?.rating && !b.creative); // a mixed drink's rating isn't the coffee's
   const best = rated.reduce((a, b) => (!a || b.taste.rating > a.taste.rating ? b : a), null);
   return {
     brews: bs.length,
